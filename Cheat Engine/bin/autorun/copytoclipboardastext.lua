@@ -1,6 +1,14 @@
 
-local hexView=getMemoryViewForm().HexadecimalView
+local memoryView=getMemoryViewForm()
+if not memoryView then return end
+
+local hexView=memoryView.HexadecimalView
+if not hexView then return end
+
 local m=hexView.PopupMenu
+-- The inline EZ GAME viewer has no legacy hex-view popup.
+-- Leave this legacy action unregistered until a compatible menu is available.
+if not m then return end
 local mi=createMenuItem(m)
 mi.Caption="Copy as text to clipboard"
 mi.ImageIndex=15
@@ -23,4 +31,4 @@ end
 
 
 
-m.items.insert(getMemoryViewForm().Cut1.MenuIndex,mi)
+m.items.insert(memoryView.Cut1.MenuIndex,mi)
