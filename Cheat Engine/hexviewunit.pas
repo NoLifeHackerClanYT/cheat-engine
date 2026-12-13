@@ -17,7 +17,7 @@ uses
 {$ENDIF}
   Classes,  sysUtils, forms, controls, StdCtrls, ExtCtrls, comctrls, graphics,
   lmessages, menus,  math,
-  Clipbrd,dialogs, changelist, maps, contnrs,
+  Clipbrd,dialogs, Grids, changelist, maps, contnrs,
   strutils, lazutf8, lazutf16, lcltype, LCLIntf
 {$ifdef USELAZFREETYPE}
   ,cefreetype,FPCanvas, EasyLazFreeType, LazFreeTypeFontCollection, LazFreeTypeIntfDrawer,
@@ -68,6 +68,7 @@ type
 
     verticalscrollbar: TScrollbar;
     mbCanvas: TPaintbox;
+    FMultiTypePanel: TPanel;
     offscreenBitmap: TBitmap;
     fAddress: ptrUint;
 
@@ -230,6 +231,7 @@ type
     procedure LockRowsize(size: integer=0);
     procedure setLockedRowsize(s: integer);
     procedure UnlockRowsize;
+    procedure EnableMultiTypeView;
     procedure CopySelectionToClipboard;
     procedure GetSelectionRange(var start: ptruint; var stop: ptruint);
     procedure PasteFromClipboard;
@@ -1917,6 +1919,340 @@ begin
   {$ENDIF}
 end;
 
+type
+  TEZMultiTypeView = class(TPanel)
+  private
+    FView: THexView;
+    FGrid: TStringGrid;
+    FAddressEdit: TEdit;
+    FStepCombo: TComboBox;
+    FTypes: array[0..6] of TCheckBox;
+    FStatus: TLabel;
+    FBaseAddress: PtrUInt;
+    function AddressStep: Integer;
+    procedure SetBaseAddress(AAddress: PtrUInt);
+    procedure RefreshRows(Sender: TObject);
+    procedure ColumnsChanged(Sender: TObject);
+    procedure GoClick(Sender: TObject);
+    procedure PageClick(Sender: TObject);
+  public
+    constructor CreateForView(AView: THexView);
+  end;
+
+const
+  EZRowCount = 32;
+  EZTypeNames: array[0..6] of string =
+    ('Hex (4 bytes)', 'Byte', 'Word', 'DWORD', 'QWORD', 'Float', 'Double');
+  EZColumnWidths: array[0..6] of Integer =
+    (120, 65, 80, 120, 185, 155, 190);
+
+type
+  TEZMemoryBytes = array[0..7] of Byte;
+  TEZValidBytes = array[0..7] of Boolean;
+
+function EZValueText(AType: Integer; const B: TEZMemoryBytes;
+  const Valid: TEZValidBytes): string;
+var
+  N, I: Integer;
+  Bits: QWord;
+  DwordBits: LongWord;
+  F: Single;
+  D: Double;
+  Signed32: LongInt;
+  Signed64: Int64;
+begin
+  case AType of
+    0, 3, 5: N:=4;
+    1: N:=1;
+    2: N:=2;
+    4, 6: N:=8;
+    else Exit('?');
+  end;
+  Bits:=0;
+  for I:=0 to N-1 do
+  begin
+    if not Valid[I] then Exit('??');
+    Bits:=Bits or (QWord(B[I]) shl (I*8));
+  end;
+  case AType of
+    0: Result:=IntToHex(Bits, 8);
+    1, 2: Result:=IntToStr(Bits);
+    3:
+      begin
+        DwordBits:=LongWord(Bits);
+        Move(DwordBits, Signed32, SizeOf(Signed32));
+        Result:=IntToStr(Signed32);
+      end;
+    4:
+      begin
+        Move(Bits, Signed64, SizeOf(Signed64));
+        Result:=IntToStr(Signed64);
+      end;
+    5:
+      begin
+        DwordBits:=LongWord(Bits);
+        if (DwordBits and $7F800000)=$7F800000 then
+        begin
+          if (DwordBits and $007FFFFF)<>0 then Exit('NaN');
+          if (DwordBits and $80000000)<>0 then Exit('-Inf');
+          Exit('+Inf');
+        end;
+        Move(DwordBits, F, SizeOf(F));
+        Result:=FloatToStrF(F, ffGeneral, 9, 0);
+      end;
+    6:
+      begin
+        if (Bits and QWord($7FF0000000000000))=QWord($7FF0000000000000) then
+        begin
+          if (Bits and QWord($000FFFFFFFFFFFFF))<>0 then Exit('NaN');
+          if (Bits and QWord($8000000000000000))<>0 then Exit('-Inf');
+          Exit('+Inf');
+        end;
+        Move(Bits, D, SizeOf(D));
+        Result:=FloatToStrF(D, ffGeneral, 17, 0);
+      end;
+    else Result:='?';
+  end;
+end;
+
+constructor TEZMultiTypeView.CreateForView(AView: THexView);
+var
+  Toolbar, TypeBar: TPanel;
+  L: TLabel;
+  Btn: TButton;
+  I, X: Integer;
+begin
+  inherited Create(AView);
+  FView:=AView;
+  Parent:=AView;
+  Align:=alClient;
+  BevelOuter:=bvNone;
+  Caption:='';
+
+  Toolbar:=TPanel.Create(Self);
+  Toolbar.Parent:=Self;
+  Toolbar.Align:=alTop;
+  Toolbar.Height:=40;
+  Toolbar.BevelOuter:=bvNone;
+
+  L:=TLabel.Create(Self);
+  L.Parent:=Toolbar;
+  L.SetBounds(8, 12, 55, 20);
+  L.Caption:='Address:';
+
+  FAddressEdit:=TEdit.Create(Self);
+  FAddressEdit.Parent:=Toolbar;
+  FAddressEdit.SetBounds(70, 7, 170, 25);
+  FAddressEdit.MaxLength:=18;
+
+  Btn:=TButton.Create(Self);
+  Btn.Parent:=Toolbar;
+  Btn.SetBounds(246, 7, 60, 25);
+  Btn.Caption:='Go';
+  Btn.OnClick:=GoClick;
+
+  Btn:=TButton.Create(Self);
+  Btn.Parent:=Toolbar;
+  Btn.SetBounds(312, 7, 78, 25);
+  Btn.Caption:='Previous';
+  Btn.Tag:=-1;
+  Btn.OnClick:=PageClick;
+
+  Btn:=TButton.Create(Self);
+  Btn.Parent:=Toolbar;
+  Btn.SetBounds(396, 7, 78, 25);
+  Btn.Caption:='Next';
+  Btn.Tag:=1;
+  Btn.OnClick:=PageClick;
+
+  L:=TLabel.Create(Self);
+  L.Parent:=Toolbar;
+  L.SetBounds(488, 12, 75, 20);
+  L.Caption:='Byte step:';
+
+  FStepCombo:=TComboBox.Create(Self);
+  FStepCombo.Parent:=Toolbar;
+  FStepCombo.SetBounds(570, 7, 65, 25);
+  FStepCombo.Style:=csDropDownList;
+  FStepCombo.Items.Add('1');
+  FStepCombo.Items.Add('2');
+  FStepCombo.Items.Add('4');
+  FStepCombo.Items.Add('8');
+  FStepCombo.ItemIndex:=2;
+  FStepCombo.OnChange:=RefreshRows;
+
+  TypeBar:=TPanel.Create(Self);
+  TypeBar.Parent:=Self;
+  TypeBar.Align:=alTop;
+  TypeBar.Top:=Toolbar.Height;
+  TypeBar.Height:=36;
+  TypeBar.BevelOuter:=bvNone;
+  X:=8;
+  for I:=0 to High(FTypes) do
+  begin
+    FTypes[I]:=TCheckBox.Create(Self);
+    FTypes[I].Parent:=TypeBar;
+    FTypes[I].Caption:=EZTypeNames[I];
+    FTypes[I].AutoSize:=True;
+    FTypes[I].Left:=X;
+    FTypes[I].Top:=8;
+    FTypes[I].Checked:=True;
+    Inc(X, FTypes[I].Width+14);
+    FTypes[I].OnChange:=ColumnsChanged;
+  end;
+
+  FStatus:=TLabel.Create(Self);
+  FStatus.Parent:=Self;
+  FStatus.Align:=alBottom;
+  FStatus.AutoSize:=False;
+  FStatus.Height:=24;
+
+  FGrid:=TStringGrid.Create(Self);
+  FGrid.Parent:=Self;
+  FGrid.Align:=alClient;
+  FGrid.FixedCols:=0;
+  FGrid.FixedRows:=1;
+  FGrid.RowCount:=EZRowCount+1;
+  FGrid.Options:=FGrid.Options-[goEditing]+[goColSizing,goRowSelect];
+  FGrid.Font.Name:='Consolas';
+  FGrid.Font.Size:=10;
+
+  FBaseAddress:=AView.Address;
+  FAddressEdit.Text:=IntToHex(FBaseAddress, SizeOf(PtrUInt)*2);
+  ColumnsChanged(nil);
+
+end;
+
+function TEZMultiTypeView.AddressStep: Integer;
+begin
+  case FStepCombo.ItemIndex of
+    0: Result:=1;
+    1: Result:=2;
+    3: Result:=8;
+    else Result:=4;
+  end;
+end;
+
+procedure TEZMultiTypeView.SetBaseAddress(AAddress: PtrUInt);
+begin
+  FView.Address:=AAddress;
+  FBaseAddress:=AAddress;
+  FAddressEdit.Text:=IntToHex(FBaseAddress, SizeOf(PtrUInt)*2);
+  RefreshRows(nil);
+end;
+
+procedure TEZMultiTypeView.GoClick(Sender: TObject);
+var
+  S: string;
+  A: QWord;
+begin
+  S:=Trim(FAddressEdit.Text);
+  if SameText(Copy(S,1,2),'0x') then Delete(S,1,2);
+  if (Length(S)>0) and (S[1]='$') then Delete(S,1,1);
+  if (S='') or (not TryStrToQWord('$'+S,A)) or (A>High(PtrUInt)) then
+  begin
+    FStatus.Caption:='Invalid hexadecimal address';
+    Exit;
+  end;
+  SetBaseAddress(PtrUInt(A));
+end;
+
+procedure TEZMultiTypeView.PageClick(Sender: TObject);
+var
+  Delta: PtrUInt;
+begin
+  Delta:=EZRowCount*AddressStep;
+  if TButton(Sender).Tag<0 then
+  begin
+    if FBaseAddress<Delta then SetBaseAddress(0)
+    else SetBaseAddress(FBaseAddress-Delta);
+  end
+  else if FBaseAddress<=High(PtrUInt)-Delta then
+    SetBaseAddress(FBaseAddress+Delta);
+end;
+
+procedure TEZMultiTypeView.ColumnsChanged(Sender: TObject);
+var
+  I, C: Integer;
+begin
+  if FGrid=nil then Exit;
+  C:=1;
+  for I:=0 to High(FTypes) do
+    if FTypes[I].Checked then Inc(C);
+  FGrid.ColCount:=C;
+  FGrid.Cells[0,0]:='Address';
+  FGrid.ColWidths[0]:=155;
+  C:=1;
+  for I:=0 to High(FTypes) do
+    if FTypes[I].Checked then
+    begin
+      FGrid.Cells[C,0]:=EZTypeNames[I];
+      FGrid.ColWidths[C]:=EZColumnWidths[I];
+      Inc(C);
+    end;
+  RefreshRows(nil);
+end;
+
+procedure TEZMultiTypeView.RefreshRows(Sender: TObject);
+var
+  R, I, C: Integer;
+  A, Offset: PtrUInt;
+  B: TEZMemoryBytes;
+  Valid: TEZValidBytes;
+  Unreadable: Boolean;
+  S: string;
+begin
+  if (FGrid=nil) or (FView=nil) then Exit;
+  if FBaseAddress<>FView.Address then
+  begin
+    FBaseAddress:=FView.Address;
+    FAddressEdit.Text:=IntToHex(FBaseAddress, SizeOf(PtrUInt)*2);
+  end;
+  FView.LoadMemoryRegion;
+  for R:=1 to EZRowCount do
+  begin
+    Offset:=PtrUInt((R-1)*AddressStep);
+    FillChar(Valid, SizeOf(Valid), 0);
+    FillChar(B, SizeOf(B), 0);
+    if FBaseAddress<=High(PtrUInt)-Offset then
+    begin
+      A:=FBaseAddress+Offset;
+      S:=IntToHex(A, SizeOf(PtrUInt)*2);
+      for I:=0 to High(B) do
+        if A<=High(PtrUInt)-PtrUInt(I) then
+        begin
+          B[I]:=FView.getByte(A+PtrUInt(I), Unreadable);
+          Valid[I]:=not Unreadable;
+        end;
+    end
+    else S:='--';
+    if FGrid.Cells[0,R]<>S then FGrid.Cells[0,R]:=S;
+    C:=1;
+    for I:=0 to High(FTypes) do
+      if FTypes[I].Checked then
+      begin
+        try
+          S:=EZValueText(I,B,Valid);
+        except
+          S:='??';
+        end;
+        if FGrid.Cells[C,R]<>S then FGrid.Cells[C,R]:=S;
+        Inc(C);
+      end;
+  end;
+  FStatus.Caption:='Read-only | 32 rows | ?? = unreadable | DWORD/QWORD signed';
+end;
+
+procedure THexView.EnableMultiTypeView;
+begin
+  if FMultiTypePanel<>nil then Exit;
+  FMultiTypePanel:=TEZMultiTypeView.CreateForView(Self);
+  mbCanvas.Visible:=False;
+  verticalscrollbar.Visible:=False;
+  PopupMenu:=nil;
+  FMultiTypePanel.BringToFront;
+end;
+
 procedure THexView.LoadMemoryRegion;
 begin
   MemoryMap.clear; //erase the old data, memory access will fill it when needed
@@ -2969,7 +3305,15 @@ var oldAddressWidth: integer;
 defaultrange: ptrUint;
 {$endif}
 begin
-  //inherited update;
+  // The main memory browser uses the inline table instead of the legacy paintbox.
+  if FMultiTypePanel<>nil then
+  begin
+    TEZMultiTypeView(FMultiTypePanel).RefreshRows(Self);
+    if (lastaddress<>faddress) and assigned(fonAddressChange) then
+      fonAddressChange(self, faddress);
+    lastaddress:=fAddress;
+    Exit;
+  end;
 
   if offscreenbitmap<>nil then
   begin
@@ -3205,6 +3549,7 @@ end;
 
 destructor THexview.destroy;
 begin
+  FreeAndNil(FMultiTypePanel);
   unlock; //always destroy links
   EndDifferenceView;
 

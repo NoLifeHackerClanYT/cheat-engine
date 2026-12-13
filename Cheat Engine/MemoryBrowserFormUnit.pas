@@ -3070,7 +3070,7 @@ begin
   lblSpecial.font.color:=clWindowtext;
   sSpecial.Pen.color:=clWindowtext;
 
-
+  hexview.EnableMultiTypeView;
 end;
 
 procedure TMemoryBrowser.Scrollboxscroll(sender: TObject);

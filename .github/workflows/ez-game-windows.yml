@@ -68,11 +68,37 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Upload compiled application
+      - name: Assemble isolated runtime package
+        if: success()
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = Join-Path $env:GITHUB_WORKSPACE 'Cheat Engine\bin'
+          $dst = Join-Path $env:RUNNER_TEMP 'EZ-GAME-test'
+          New-Item -ItemType Directory -Path $dst -Force | Out-Null
+          # Include runtime files from this exact checkout, not a local installation.
+          Get-ChildItem -LiteralPath $src -Force | Copy-Item -Destination $dst -Recurse -Force
+          # Do not let an old launcher select a different executable.
+          Get-ChildItem -LiteralPath $dst -File | Where-Object {
+            $_.Name -match '^(Cheat Engine|cheatengine|cheatengine-i386|cheatengine-x86_64-SSE4-AVX2)\.exe(\.sig)?$' -or
+            $_.Name -eq 'cheatengine-x86_64.exe.sig'
+          } | Remove-Item -Force
+          foreach ($required in @('cheatengine-x86_64.exe','lua53-64.dll','main.lua','defines.lua','autorun\bigendian.lua','autorun\monoscript.lua')) {
+            if (!(Test-Path -LiteralPath (Join-Path $dst $required))) { throw "Missing runtime file: $required" }
+          }
+          @(
+            'EZ GAME development test package',
+            "Source commit: $env:GITHUB_SHA",
+            'Extract into a new folder. Do not mix with an installed Cheat Engine version.',
+            'Start cheatengine-x86_64.exe directly.',
+            'Some optional native helpers are not rebuilt by this workflow.'
+          ) | Set-Content -LiteralPath (Join-Path $dst 'EZ-GAME-TEST.txt') -Encoding utf8
+          "EZ_GAME_PACKAGE=$dst" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Upload isolated runtime package
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: ez-game-windows-x64
-          path: Cheat Engine/bin/cheatengine-x86_64.exe
+          path: ${{ env.EZ_GAME_PACKAGE }}/
           if-no-files-found: error
           retention-days: 7
