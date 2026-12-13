@@ -30,6 +30,7 @@ uses
   {$ENDIF}, bettercontrols;
 
 type
+  TEZSelectedAddresses = array of PtrUInt;
   TDisplayType = (dtByte, dtByteDec, dtWord, dtWordDec, dtDword, dtDwordDec, dtQword, dtQwordDec, dtSingle, dtDouble, dtCustom);
   TCharEncoding = (ceAscii, ceCodepage, ceUtf8, ceUtf16);
 
@@ -232,6 +233,7 @@ type
     procedure setLockedRowsize(s: integer);
     procedure UnlockRowsize;
     procedure EnableMultiTypeView;
+    function MultiTypeSelectedAddresses: TEZSelectedAddresses;
     procedure CopySelectionToClipboard;
     procedure GetSelectionRange(var start: ptruint; var stop: ptruint);
     procedure PasteFromClipboard;
@@ -1929,7 +1931,18 @@ type
     FTypes: array[0..6] of TCheckBox;
     FStatus: TLabel;
     FBaseAddress: PtrUInt;
+    FLastStep: Integer;
+    FLastHandle: THandle;
+    FLastProcessId: DWord;
+    FLastLimit: PtrUInt;
+    FRefreshing: Boolean;
     function AddressStep: Integer;
+    function AddressLimit: PtrUInt;
+    function CurrentProcessId: DWord;
+    function TryRowAddress(ARow: Integer; out AAddress: PtrUInt): Boolean;
+    function SelectionCurrent: Boolean;
+    procedure UpdateSelectionStatus;
+    procedure GridSelectionChanged(Sender: TObject; ACol, ARow: Integer);
     procedure SetBaseAddress(AAddress: PtrUInt);
     procedure RefreshRows(Sender: TObject);
     procedure ColumnsChanged(Sender: TObject);
@@ -1937,6 +1950,7 @@ type
     procedure PageClick(Sender: TObject);
   public
     constructor CreateForView(AView: THexView);
+    function SelectedAddresses: TEZSelectedAddresses;
   end;
 
 const
@@ -2113,7 +2127,9 @@ begin
   FGrid.FixedCols:=0;
   FGrid.FixedRows:=1;
   FGrid.RowCount:=EZRowCount+1;
-  FGrid.Options:=FGrid.Options-[goEditing]+[goColSizing,goRowSelect];
+  FGrid.Options:=FGrid.Options-[goEditing]+[goColSizing,goRowSelect,goRelaxedRowSelect,goRangeSelect];
+  FGrid.RangeSelectMode:=rsmMulti;
+  FGrid.OnSelection:=GridSelectionChanged;
   FGrid.Font.Name:='Consolas';
   FGrid.Font.Size:=10;
 
@@ -2133,11 +2149,101 @@ begin
   end;
 end;
 
+function TEZMultiTypeView.AddressLimit: PtrUInt;
+begin
+  Result:=High(PtrUInt);
+  {$IFDEF CPU64}
+  if (processhandle<>0) and (processhandler.pointersize=4) then
+    Result:=High(DWord);
+  {$ENDIF}
+end;
+
+function TEZMultiTypeView.CurrentProcessId: DWord;
+begin
+  {$IFDEF STANDALONEHV}
+  Result:=0;
+  {$ELSE}
+  Result:=processid;
+  {$ENDIF}
+end;
+
+function TEZMultiTypeView.TryRowAddress(ARow: Integer; out AAddress: PtrUInt): Boolean;
+var
+  Offset, Limit: PtrUInt;
+begin
+  Result:=False;
+  AAddress:=0;
+  if (ARow<1) or (ARow>EZRowCount) then Exit;
+  Limit:=AddressLimit;
+  Offset:=PtrUInt(ARow-1)*PtrUInt(AddressStep);
+  if (FBaseAddress>Limit) or (Offset>Limit-FBaseAddress) then Exit;
+  AAddress:=FBaseAddress+Offset;
+  Result:=True;
+end;
+
+function TEZMultiTypeView.SelectionCurrent: Boolean;
+begin
+  Result:=(FGrid<>nil) and (FView<>nil) and
+    (FBaseAddress=FView.Address) and (FLastStep=AddressStep) and
+    (FLastHandle=processhandle) and (FLastProcessId=CurrentProcessId) and
+    (FLastLimit=AddressLimit);
+end;
+
+function TEZMultiTypeView.SelectedAddresses: TEZSelectedAddresses;
+var
+  I, R, N: Integer;
+  Range: TGridRect;
+  SelectedRows: array[1..EZRowCount] of Boolean;
+  A: PtrUInt;
+begin
+  Result:=nil;
+  if not SelectionCurrent then Exit;
+  FillChar(SelectedRows, SizeOf(SelectedRows), 0);
+  for I:=0 to FGrid.SelectedRangeCount-1 do
+  begin
+    Range:=FGrid.SelectedRange[I];
+    for R:=Max(1,Range.Top) to Min(EZRowCount,Range.Bottom) do
+      SelectedRows[R]:=True;
+  end;
+  SetLength(Result,EZRowCount);
+  N:=0;
+  for R:=1 to EZRowCount do
+    if SelectedRows[R] and TryRowAddress(R,A) then
+    begin
+      Result[N]:=A;
+      Inc(N);
+    end;
+  SetLength(Result,N);
+end;
+
+procedure TEZMultiTypeView.UpdateSelectionStatus;
+var
+  Addresses: TEZSelectedAddresses;
+  S: string;
+begin
+  if (FStatus=nil) or FRefreshing then Exit;
+  Addresses:=SelectedAddresses;
+  S:=Format('Read-only | %d selected | Ctrl/Shift: select rows | ?? = unreadable',[Length(Addresses)]);
+  if Length(Addresses)>0 then
+    S:=S+' | '+IntToHex(Addresses[0],SizeOf(PtrUInt)*2)+' - '+
+      IntToHex(Addresses[High(Addresses)],SizeOf(PtrUInt)*2);
+  if FStatus.Caption<>S then FStatus.Caption:=S;
+end;
+
+procedure TEZMultiTypeView.GridSelectionChanged(Sender: TObject; ACol, ARow: Integer);
+begin
+  UpdateSelectionStatus;
+end;
+
 procedure TEZMultiTypeView.SetBaseAddress(AAddress: PtrUInt);
 begin
+  if AAddress>AddressLimit then
+  begin
+    MessageDlg('Address exceeds the target address space.',mtError,[mbOK],0);
+    Exit;
+  end;
   FView.Address:=AAddress;
-  FBaseAddress:=AAddress;
-  FAddressEdit.Text:=IntToHex(FBaseAddress, SizeOf(PtrUInt)*2);
+  FAddressEdit.Text:=IntToHex(AAddress, SizeOf(PtrUInt)*2);
   RefreshRows(nil);
 end;
 
@@ -2149,9 +2255,9 @@ begin
   S:=Trim(FAddressEdit.Text);
   if SameText(Copy(S,1,2),'0x') then Delete(S,1,2);
   if (Length(S)>0) and (S[1]='$') then Delete(S,1,1);
-  if (S='') or (not TryStrToQWord('$'+S,A)) or (A>High(PtrUInt)) then
+  if (S='') or (not TryStrToQWord('$'+S,A)) or (A>AddressLimit) then
   begin
-    FStatus.Caption:='Invalid hexadecimal address';
+    MessageDlg('Invalid hexadecimal address for the target process.',mtError,[mbOK],0);
     Exit;
   end;
   SetBaseAddress(PtrUInt(A));
@@ -2167,7 +2273,7 @@ begin
     if FBaseAddress<Delta then SetBaseAddress(0)
     else SetBaseAddress(FBaseAddress-Delta);
   end
-  else if FBaseAddress<=High(PtrUInt)-Delta then
+  else if FBaseAddress<=AddressLimit-Delta then
     SetBaseAddress(FBaseAddress+Delta);
 end;
 
@@ -2196,30 +2302,38 @@ end;
 procedure TEZMultiTypeView.RefreshRows(Sender: TObject);
 var
   R, I, C: Integer;
-  A, Offset: PtrUInt;
+  A, Limit: PtrUInt;
   B: TEZMemoryBytes;
   Valid: TEZValidBytes;
   Unreadable: Boolean;
   S: string;
 begin
-  if (FGrid=nil) or (FView=nil) then Exit;
-  if FBaseAddress<>FView.Address then
+  if (FGrid=nil) or (FView=nil) or FRefreshing then Exit;
+  FRefreshing:=True;
+  try
+  if not SelectionCurrent then
   begin
+    if FBaseAddress<>FView.Address then
+      FAddressEdit.Text:=IntToHex(FView.Address, SizeOf(PtrUInt)*2);
     FBaseAddress:=FView.Address;
-    FAddressEdit.Text:=IntToHex(FBaseAddress, SizeOf(PtrUInt)*2);
+    FLastStep:=AddressStep;
+    FLastHandle:=processhandle;
+    FLastProcessId:=CurrentProcessId;
+    FLastLimit:=AddressLimit;
+    FGrid.Row:=1;
+    FGrid.ClearSelections;
   end;
+  Limit:=AddressLimit;
   FView.LoadMemoryRegion;
   for R:=1 to EZRowCount do
   begin
-    Offset:=PtrUInt((R-1)*AddressStep);
     FillChar(Valid, SizeOf(Valid), 0);
     FillChar(B, SizeOf(B), 0);
-    if FBaseAddress<=High(PtrUInt)-Offset then
+    if TryRowAddress(R,A) then
     begin
-      A:=FBaseAddress+Offset;
       S:=IntToHex(A, SizeOf(PtrUInt)*2);
       for I:=0 to High(B) do
-        if A<=High(PtrUInt)-PtrUInt(I) then
+        if A<=Limit-PtrUInt(I) then
         begin
           B[I]:=FView.getByte(A+PtrUInt(I), Unreadable);
           Valid[I]:=not Unreadable;
@@ -2240,7 +2354,17 @@ begin
         Inc(C);
       end;
   end;
-  FStatus.Caption:='Read-only | 32 rows | ?? = unreadable | DWORD/QWORD signed';
+  finally
+    FRefreshing:=False;
+  end;
+  UpdateSelectionStatus;
+end;
+
+function THexView.MultiTypeSelectedAddresses: TEZSelectedAddresses;
+begin
+  Result:=nil;
+  if FMultiTypePanel<>nil then
+    Result:=TEZMultiTypeView(FMultiTypePanel).SelectedAddresses;
 end;
 
 procedure THexView.EnableMultiTypeView;
