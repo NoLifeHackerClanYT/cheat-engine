@@ -1922,43 +1922,95 @@ begin
 end;
 
 type
+  TEZMultiTypeView = class;
+  TEZMemoryList = class(TCustomControl)
+  private
+    FOwnerView: TEZMultiTypeView;
+    FBuffer: TBitmap;
+  protected
+    procedure Paint; override;
+    procedure Resize; override;
+    procedure MouseMove(Shift: TShiftState; X,Y: Integer); override;
+    procedure MouseLeave; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X,Y: Integer); override;
+    function DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean; override;
+    procedure KeyDown(var Key: Word; Shift: TShiftState); override;
+  public
+    constructor CreateForView(AView: TEZMultiTypeView);
+    destructor Destroy; override;
+  end;
+
+  TEZListRow = record
+    Address: PtrUInt;
+    Top, Height: Integer;
+    Text: array[0..6] of string;
+    TokenX, TokenY: array[0..6] of Integer;
+  end;
+
   TEZMultiTypeView = class(TPanel)
   private
     FView: THexView;
-    FGrid: TStringGrid;
+    FList: TEZMemoryList;
+    FScroll: TScrollBar;
     FAddressEdit: TEdit;
     FStepCombo: TComboBox;
     FTypes: array[0..6] of TCheckBox;
     FStatus: TLabel;
-    FBaseAddress: PtrUInt;
+    FToolbar, FTypeBar, FHeader: TPanel;
+    FBaseAddress, FScrollBase: PtrUInt;
     FLastStep: Integer;
     FLastHandle: THandle;
     FLastProcessId: DWord;
     FLastLimit: PtrUInt;
-    FRefreshing: Boolean;
+    FRefreshing, FScrollSync, FReady: Boolean;
+    FRows: array of TEZListRow;
+    FSelected: TEZSelectedAddresses;
+    FAnchor: PtrUInt;
+    FHasAnchor, FMouseInside: Boolean;
+    FHover, FWheelRemainder, FValuesLeft, FLineHeight: Integer;
     function AddressStep: Integer;
     function AddressLimit: PtrUInt;
     function CurrentProcessId: DWord;
-    function TryRowAddress(ARow: Integer; out AAddress: PtrUInt): Boolean;
     function SelectionCurrent: Boolean;
+    function FindSelected(A: PtrUInt; out Index: Integer): Boolean;
+    function RowAt(Y: Integer): Integer;
+    function VisibleRows: Integer;
+    procedure ClearSelection;
+    procedure SelectRow(R: Integer; Shift: TShiftState; Toggle: Boolean);
+    procedure SetHover(R: Integer);
+    procedure PaintList;
     procedure UpdateSelectionStatus;
-    procedure GridSelectionChanged(Sender: TObject; ACol, ARow: Integer);
-    procedure SetBaseAddress(AAddress: PtrUInt);
+    procedure SetBaseAddress(AAddress: PtrUInt; KeepSelection: Boolean = False);
+    procedure MoveRows(Count: Integer);
+    procedure SyncScroll(Recenter: Boolean);
+    procedure ScrollList(Sender: TObject; ScrollCode: TScrollCode; var ScrollPos: Integer);
     procedure RefreshRows(Sender: TObject);
     procedure ColumnsChanged(Sender: TObject);
     procedure GoClick(Sender: TObject);
     procedure PageClick(Sender: TObject);
+    procedure LayoutHeader;
   public
     constructor CreateForView(AView: THexView);
+    destructor Destroy; override;
     function SelectedAddresses: TEZSelectedAddresses;
   end;
 
 const
-  EZRowCount = 32;
   EZTypeNames: array[0..6] of string =
-    ('Hex (4 bytes)', 'Byte', 'Word', 'DWORD', 'QWORD', 'Float', 'Double');
-  EZColumnWidths: array[0..6] of Integer =
-    (120, 65, 80, 120, 185, 155, 190);
+    ('Hex', 'Byte', 'Word', 'DWORD', 'QWORD', 'Float', 'Double');
+  EZTypeSuffix: array[0..6] of string = ('h','B','W','D','Q','F','E');
+  EZTypeColor: array[0..6] of TColor =
+    ($00E8E8E8,$006BB6F3,$0075CBEF,$00E7DC76,$00FAA0B5,$00C49BF6,$00FFB482);
+  EZBackground = TColor($001D1917);
+  EZAlternate = TColor($002A2421);
+  EZHoverColor = TColor($00362E29);
+  EZSelectedColor = TColor($005B4325);
+  EZTextColor = TColor($00E8E8E8);
+  EZAddressColor = TColor($00ADE69E);
+  EZMutedColor = TColor($00B0AAA1);
+  EZBorderColor = TColor($003B3834);
+  EZScrollWindow = 65535;
+  EZMaxSelection = 100000;
 
 type
   TEZMemoryBytes = array[0..7] of Byte;
@@ -2029,114 +2081,247 @@ begin
   end;
 end;
 
+constructor TEZMemoryList.CreateForView(AView: TEZMultiTypeView);
+begin
+  inherited Create(AView);
+  FOwnerView:=AView;
+  FBuffer:=TBitmap.Create;
+  FBuffer.PixelFormat:=pf32bit;
+  FBuffer.SetSize(1,1);
+  ControlStyle:=ControlStyle+[csOpaque]-[csCaptureMouse];
+  DoubleBuffered:=True;
+  ParentColor:=False;
+  Color:=EZBackground;
+  ParentFont:=False;
+  Font.Name:='Consolas';
+  Font.Size:=10;
+  Font.Color:=EZTextColor;
+  TabStop:=True;
+end;
+
+destructor TEZMemoryList.Destroy;
+begin
+  FOwnerView:=nil;
+  FreeAndNil(FBuffer);
+  inherited Destroy;
+end;
+
+procedure TEZMemoryList.Paint;
+begin
+  if FOwnerView<>nil then FOwnerView.PaintList;
+end;
+
+procedure TEZMemoryList.Resize;
+begin
+  inherited Resize;
+  if FOwnerView<>nil then FOwnerView.RefreshRows(nil);
+end;
+
+procedure TEZMemoryList.MouseMove(Shift: TShiftState; X,Y: Integer);
+begin
+  inherited MouseMove(Shift,X,Y);
+  if FOwnerView<>nil then
+  begin
+    FOwnerView.FMouseInside:=(X>=0) and (X<ClientWidth) and (Y>=0) and (Y<ClientHeight);
+    if FOwnerView.FMouseInside then FOwnerView.SetHover(FOwnerView.RowAt(Y))
+    else FOwnerView.SetHover(-1);
+  end;
+end;
+
+procedure TEZMemoryList.MouseLeave;
+begin
+  inherited MouseLeave;
+  if FOwnerView<>nil then
+  begin
+    FOwnerView.FMouseInside:=False;
+    FOwnerView.SetHover(-1);
+  end;
+end;
+
+procedure TEZMemoryList.MouseDown(Button: TMouseButton; Shift: TShiftState; X,Y: Integer);
+begin
+  inherited MouseDown(Button,Shift,X,Y);
+  if (Button=mbLeft) and (FOwnerView<>nil) then
+  begin
+    if CanFocus then SetFocus;
+    FOwnerView.SelectRow(FOwnerView.RowAt(Y),Shift,X<32);
+  end;
+end;
+
+function TEZMemoryList.DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean;
+var N: Integer;
+begin
+  Result:=True;
+  if FOwnerView=nil then Exit;
+  Inc(FOwnerView.FWheelRemainder,WheelDelta);
+  N:=FOwnerView.FWheelRemainder div 120;
+  FOwnerView.FWheelRemainder:=FOwnerView.FWheelRemainder mod 120;
+  if N<>0 then FOwnerView.MoveRows(-N*3);
+end;
+
+procedure TEZMemoryList.KeyDown(var Key: Word; Shift: TShiftState);
+begin
+  if FOwnerView<>nil then
+  begin
+    case Key of
+      VK_UP: FOwnerView.MoveRows(-1);
+      VK_DOWN: FOwnerView.MoveRows(1);
+      VK_PRIOR: FOwnerView.MoveRows(-Max(1,FOwnerView.VisibleRows-1));
+      VK_NEXT: FOwnerView.MoveRows(Max(1,FOwnerView.VisibleRows-1));
+      VK_ESCAPE: FOwnerView.ClearSelection;
+      else begin inherited KeyDown(Key,Shift); Exit; end;
+    end;
+    Key:=0;
+  end
+  else inherited KeyDown(Key,Shift);
+end;
+
 constructor TEZMultiTypeView.CreateForView(AView: THexView);
-var
-  Toolbar, TypeBar: TPanel;
-  L: TLabel;
-  Btn: TButton;
-  I, X: Integer;
+var L: TLabel; Btn: TButton; I,X: Integer;
 begin
   inherited Create(AView);
   FView:=AView;
+  FHover:=-1;
+  FBaseAddress:=AView.Address;
   Parent:=AView;
   Align:=alClient;
   BevelOuter:=bvNone;
   Caption:='';
-
-  Toolbar:=TPanel.Create(Self);
-  Toolbar.Parent:=Self;
-  Toolbar.Align:=alTop;
-  Toolbar.Height:=40;
-  Toolbar.BevelOuter:=bvNone;
+  ParentColor:=False;
+  Color:=EZBackground;
+  Font.Color:=EZTextColor;
+  DoubleBuffered:=True;
+  FToolbar:=TPanel.Create(Self);
+  FToolbar.Parent:=Self;
+  FToolbar.Align:=alTop;
+  FToolbar.Height:=40;
+  FToolbar.BevelOuter:=bvNone;
+  FToolbar.ParentColor:=True;
 
   L:=TLabel.Create(Self);
-  L.Parent:=Toolbar;
-  L.SetBounds(8, 12, 55, 20);
+  L.Parent:=FToolbar;
+  L.Font.Color:=EZTextColor;
+  L.SetBounds(8,12,55,20);
   L.Caption:='Address:';
 
   FAddressEdit:=TEdit.Create(Self);
-  FAddressEdit.Parent:=Toolbar;
-  FAddressEdit.SetBounds(70, 7, 170, 25);
+  FAddressEdit.Parent:=FToolbar;
+  FAddressEdit.SetBounds(70,7,170,25);
   FAddressEdit.MaxLength:=18;
+  FAddressEdit.Color:=EZAlternate;
+  FAddressEdit.Font.Color:=EZTextColor;
 
   Btn:=TButton.Create(Self);
-  Btn.Parent:=Toolbar;
-  Btn.SetBounds(246, 7, 60, 25);
+  Btn.Parent:=FToolbar;
+  Btn.SetBounds(246,7,60,25);
   Btn.Caption:='Go';
   Btn.OnClick:=GoClick;
-
   Btn:=TButton.Create(Self);
-  Btn.Parent:=Toolbar;
-  Btn.SetBounds(312, 7, 78, 25);
+  Btn.Parent:=FToolbar;
+  Btn.SetBounds(312,7,78,25);
   Btn.Caption:='Previous';
   Btn.Tag:=-1;
   Btn.OnClick:=PageClick;
-
   Btn:=TButton.Create(Self);
-  Btn.Parent:=Toolbar;
-  Btn.SetBounds(396, 7, 78, 25);
+  Btn.Parent:=FToolbar;
+  Btn.SetBounds(396,7,78,25);
   Btn.Caption:='Next';
   Btn.Tag:=1;
   Btn.OnClick:=PageClick;
 
   L:=TLabel.Create(Self);
-  L.Parent:=Toolbar;
-  L.SetBounds(488, 12, 75, 20);
+  L.Parent:=FToolbar;
+  L.Font.Color:=EZTextColor;
+  L.SetBounds(488,12,75,20);
   L.Caption:='Byte step:';
-
   FStepCombo:=TComboBox.Create(Self);
-  FStepCombo.Parent:=Toolbar;
-  FStepCombo.SetBounds(570, 7, 65, 25);
+  FStepCombo.Parent:=FToolbar;
+  FStepCombo.SetBounds(570,7,65,25);
   FStepCombo.Style:=csDropDownList;
   FStepCombo.Items.Add('1');
   FStepCombo.Items.Add('2');
   FStepCombo.Items.Add('4');
   FStepCombo.Items.Add('8');
   FStepCombo.ItemIndex:=2;
-  FStepCombo.OnChange:=RefreshRows;
+  FStepCombo.OnChange:=ColumnsChanged;
 
-  TypeBar:=TPanel.Create(Self);
-  TypeBar.Parent:=Self;
-  TypeBar.Align:=alTop;
-  TypeBar.Top:=Toolbar.Height;
-  TypeBar.Height:=36;
-  TypeBar.BevelOuter:=bvNone;
+  FTypeBar:=TPanel.Create(Self);
+  FTypeBar.Parent:=Self;
+  FTypeBar.Align:=alTop;
+  FTypeBar.Top:=FToolbar.Height;
+  FTypeBar.Height:=36;
+  FTypeBar.BevelOuter:=bvNone;
+  FTypeBar.ParentColor:=True;
   X:=8;
   for I:=0 to High(FTypes) do
   begin
     FTypes[I]:=TCheckBox.Create(Self);
-    FTypes[I].Parent:=TypeBar;
+    FTypes[I].Parent:=FTypeBar;
     FTypes[I].Caption:=EZTypeNames[I];
     FTypes[I].AutoSize:=True;
+    FTypes[I].Font.Color:=EZTypeColor[I];
     FTypes[I].Left:=X;
     FTypes[I].Top:=8;
     FTypes[I].Checked:=True;
-    Inc(X, FTypes[I].Width+14);
+    Inc(X,FTypes[I].Width+14);
     FTypes[I].OnChange:=ColumnsChanged;
   end;
+  FHeader:=TPanel.Create(Self);
+  FHeader.Parent:=Self;
+  FHeader.Align:=alTop;
+  FHeader.Top:=FToolbar.Height+FTypeBar.Height;
+  FHeader.Height:=26;
+  FHeader.BevelOuter:=bvNone;
+  FHeader.Color:=EZAlternate;
+  FHeader.ParentColor:=False;
+  FHeader.Caption:='';
+  L:=TLabel.Create(Self);
+  L.Parent:=FHeader;
+  L.Name:='EZAddressHeader';
+  L.Left:=36;
+  L.Top:=5;
+  L.Caption:='Address';
+  L.Font.Color:=EZMutedColor;
+  L:=TLabel.Create(Self);
+  L.Parent:=FHeader;
+  L.Name:='EZValuesHeader';
+  L.Left:=210;
+  L.Top:=5;
+  L.Caption:='Values';
+  L.Font.Color:=EZMutedColor;
 
   FStatus:=TLabel.Create(Self);
   FStatus.Parent:=Self;
   FStatus.Align:=alBottom;
   FStatus.AutoSize:=False;
   FStatus.Height:=24;
+  FStatus.Font.Color:=EZTextColor;
 
-  FGrid:=TStringGrid.Create(Self);
-  FGrid.Parent:=Self;
-  FGrid.Align:=alClient;
-  FGrid.FixedCols:=0;
-  FGrid.FixedRows:=1;
-  FGrid.RowCount:=EZRowCount+1;
-  FGrid.Options:=FGrid.Options-[goEditing]+[goColSizing,goRowSelect,goRelaxedRowSelect,goRangeSelect];
-  FGrid.RangeSelectMode:=rsmMulti;
-  FGrid.OnSelection:=GridSelectionChanged;
-  FGrid.Font.Name:='Consolas';
-  FGrid.Font.Size:=10;
+  FScroll:=TScrollBar.Create(Self);
+  FScroll.Parent:=Self;
+  FScroll.Align:=alRight;
+  FScroll.Kind:=sbVertical;
+  FScroll.Min:=0;
+  FScroll.Max:=EZScrollWindow;
+  FScroll.SmallChange:=1;
+  FScroll.LargeChange:=10;
+  FScroll.OnScroll:=ScrollList;
+  FScroll.Hint:='Scroll nearby addresses; Go navigates to any address';
+  FScroll.ShowHint:=True;
 
-  FBaseAddress:=AView.Address;
-  FAddressEdit.Text:=IntToHex(FBaseAddress, SizeOf(PtrUInt)*2);
-  ColumnsChanged(nil);
+  FList:=TEZMemoryList.CreateForView(Self);
+  FList.Parent:=Self;
+  FList.Align:=alClient;
+  FAddressEdit.Text:=IntToHex(FBaseAddress,SizeOf(PtrUInt)*2);
+  FReady:=True;
+  RefreshRows(nil);
+end;
 
+destructor TEZMultiTypeView.Destroy;
+begin
+  FReady:=False;
+  if FList<>nil then FList.FOwnerView:=nil;
+  inherited Destroy;
 end;
 
 function TEZMultiTypeView.AddressStep: Integer;
@@ -2167,90 +2352,289 @@ begin
   {$ENDIF}
 end;
 
-function TEZMultiTypeView.TryRowAddress(ARow: Integer; out AAddress: PtrUInt): Boolean;
-var
-  Offset, Limit: PtrUInt;
-begin
-  Result:=False;
-  AAddress:=0;
-  if (ARow<1) or (ARow>EZRowCount) then Exit;
-  Limit:=AddressLimit;
-  Offset:=PtrUInt(ARow-1)*PtrUInt(AddressStep);
-  if (FBaseAddress>Limit) or (Offset>Limit-FBaseAddress) then Exit;
-  AAddress:=FBaseAddress+Offset;
-  Result:=True;
-end;
-
 function TEZMultiTypeView.SelectionCurrent: Boolean;
 begin
-  Result:=(FGrid<>nil) and (FView<>nil) and
-    (FBaseAddress=FView.Address) and (FLastStep=AddressStep) and
-    (FLastHandle=processhandle) and (FLastProcessId=CurrentProcessId) and
-    (FLastLimit=AddressLimit);
+  Result:=FReady and (FBaseAddress=FView.Address) and
+    (FLastStep=AddressStep) and (FLastHandle=processhandle) and
+    (FLastProcessId=CurrentProcessId) and (FLastLimit=AddressLimit);
+end;
+
+function TEZMultiTypeView.FindSelected(A: PtrUInt; out Index: Integer): Boolean;
+var L,H,M: Integer;
+begin
+  L:=0;
+  H:=High(FSelected);
+  while L<=H do
+  begin
+    M:=L+(H-L) div 2;
+    if FSelected[M]<A then L:=M+1
+    else if FSelected[M]>A then H:=M-1
+    else begin Index:=M; Exit(True); end;
+  end;
+  Index:=L;
+  Result:=False;
 end;
 
 function TEZMultiTypeView.SelectedAddresses: TEZSelectedAddresses;
-var
-  I, R, N: Integer;
-  Range: TGridRect;
-  SelectedRows: array[1..EZRowCount] of Boolean;
-  A: PtrUInt;
 begin
   Result:=nil;
-  if not SelectionCurrent then Exit;
-  FillChar(SelectedRows, SizeOf(SelectedRows), 0);
-  for I:=0 to FGrid.SelectedRangeCount-1 do
+  if SelectionCurrent then Result:=Copy(FSelected,0,Length(FSelected));
+end;
+
+procedure TEZMultiTypeView.ClearSelection;
+begin
+  FSelected:=nil;
+  FHasAnchor:=False;
+  UpdateSelectionStatus;
+  if FList<>nil then FList.Invalidate;
+end;
+
+procedure TEZMultiTypeView.SelectRow(R: Integer; Shift: TShiftState; Toggle: Boolean);
+var A,First,Last,Count: PtrUInt; I,J: Integer; Found: Boolean;
+begin
+  if (R<0) or (R>High(FRows)) or not SelectionCurrent then Exit;
+  A:=FRows[R].Address;
+  if (ssShift in Shift) and FHasAnchor then
   begin
-    Range:=FGrid.SelectedRange[I];
-    for R:=Max(1,Range.Top) to Min(EZRowCount,Range.Bottom) do
-      SelectedRows[R]:=True;
-  end;
-  SetLength(Result,EZRowCount);
-  N:=0;
-  for R:=1 to EZRowCount do
-    if SelectedRows[R] and TryRowAddress(R,A) then
+    First:=FAnchor;
+    Last:=A;
+    if First>Last then begin First:=A; Last:=FAnchor; end;
+    Count:=(Last-First) div PtrUInt(AddressStep);
+    if Count>=EZMaxSelection then
     begin
-      Result[N]:=A;
-      Inc(N);
+      MessageDlg('Selection exceeds 100000 addresses.',mtWarning,[mbOK],0);
+      Exit;
     end;
-  SetLength(Result,N);
+    SetLength(FSelected,Count+1);
+    for I:=0 to High(FSelected) do FSelected[I]:=First+PtrUInt(I)*PtrUInt(AddressStep);
+  end
+  else
+  begin
+    Found:=FindSelected(A,I);
+    if Toggle or (ssCtrl in Shift) then
+    begin
+      if Found then
+      begin
+        for J:=I to High(FSelected)-1 do FSelected[J]:=FSelected[J+1];
+        SetLength(FSelected,Length(FSelected)-1);
+      end
+      else
+      begin
+        if Length(FSelected)>=EZMaxSelection then Exit;
+        SetLength(FSelected,Length(FSelected)+1);
+        for J:=High(FSelected) downto I+1 do FSelected[J]:=FSelected[J-1];
+        FSelected[I]:=A;
+      end;
+    end
+    else
+    begin
+      SetLength(FSelected,1);
+      FSelected[0]:=A;
+    end;
+    FAnchor:=A;
+    FHasAnchor:=True;
+  end;
+  UpdateSelectionStatus;
+  FList.Invalidate;
+end;
+
+function TEZMultiTypeView.RowAt(Y: Integer): Integer;
+var I: Integer;
+begin
+  Result:=-1;
+  if (Y<0) or (Y>=FList.ClientHeight) then Exit;
+  for I:=0 to High(FRows) do
+    if (Y>=FRows[I].Top) and (Y<FRows[I].Top+FRows[I].Height) then Exit(I);
+end;
+
+function TEZMultiTypeView.VisibleRows: Integer;
+begin
+  Result:=Max(1,Length(FRows));
+end;
+
+procedure TEZMultiTypeView.SetHover(R: Integer);
+begin
+  if FHover=R then Exit;
+  FHover:=R;
+  if FList<>nil then FList.Invalidate;
+end;
+
+procedure TEZMultiTypeView.LayoutHeader;
+var C: TComponent;
+begin
+  C:=FindComponent('EZValuesHeader');
+  if C is TLabel then TLabel(C).Left:=FValuesLeft;
+end;
+
+procedure TEZMultiTypeView.PaintList;
+var C: TCanvas; I,J,X,Y,Index: Integer; Row: TEZListRow; Bg: TColor; Checked: Boolean;
+    R: TRect; Style: TTextStyle;
+begin
+  if (FList=nil) or (FList.FBuffer=nil) or (FList.ClientWidth<=0) or (FList.ClientHeight<=0) then Exit;
+  FList.FBuffer.SetSize(FList.ClientWidth,FList.ClientHeight);
+  C:=FList.FBuffer.Canvas;
+  C.Brush.Style:=bsSolid;
+  C.Brush.Color:=EZBackground;
+  C.FillRect(FList.ClientRect);
+  C.Font.Assign(FList.Font);
+  Style:=C.TextStyle;
+  Style.Clipping:=True;
+  Style.Opaque:=False;
+  for I:=0 to High(FRows) do
+  begin
+    Row:=FRows[I];
+    Y:=Row.Top;
+    Checked:=FindSelected(Row.Address,Index);
+    if Checked then Bg:=EZSelectedColor
+    else if I=FHover then Bg:=EZHoverColor
+    else if (I mod 2)=0 then Bg:=EZBackground
+    else Bg:=EZAlternate;
+    C.Brush.Color:=Bg;
+    C.FillRect(Rect(0,Y,FList.ClientWidth,Y+Row.Height));
+    C.Pen.Color:=EZMutedColor;
+    C.Brush.Color:=Bg;
+    C.Rectangle(10,Y+8,24,Y+22);
+    if Checked then
+    begin
+      C.Pen.Color:=EZAddressColor;
+      C.Pen.Width:=2;
+      C.Line(12,Y+15,16,Y+19);
+      C.Line(16,Y+19,22,Y+11);
+      C.Pen.Width:=1;
+    end;
+    C.Brush.Style:=bsClear;
+    C.Font.Color:=EZAddressColor;
+    R:=Rect(34,Y+4,FValuesLeft-5,Y+Row.Height);
+    C.TextRect(R,36,Y+5,IntToHex(Row.Address,SizeOf(PtrUInt)*2),Style);
+    for J:=0 to High(FTypes) do
+      if Row.Text[J]<>'' then
+      begin
+        X:=Row.TokenX[J];
+        C.Font.Color:=EZTypeColor[J];
+        R:=Rect(FValuesLeft,Y,FList.ClientWidth-4,Y+Row.Height);
+        C.TextRect(R,X,Y+Row.TokenY[J],Row.Text[J],Style);
+      end;
+    C.Brush.Style:=bsSolid;
+    C.Pen.Color:=EZBorderColor;
+    C.Line(0,Y+Row.Height-1,FList.ClientWidth,Y+Row.Height-1);
+  end;
+  FList.Canvas.Draw(0,0,FList.FBuffer);
 end;
 
 procedure TEZMultiTypeView.UpdateSelectionStatus;
-var
-  Addresses: TEZSelectedAddresses;
-  S: string;
+var S: string;
 begin
-  if (FStatus=nil) or FRefreshing then Exit;
-  Addresses:=SelectedAddresses;
-  S:=Format('Read-only | %d selected | Ctrl/Shift: select rows | ?? = unreadable',[Length(Addresses)]);
-  if Length(Addresses)>0 then
-    S:=S+' | '+IntToHex(Addresses[0],SizeOf(PtrUInt)*2)+' - '+
-      IntToHex(Addresses[High(Addresses)],SizeOf(PtrUInt)*2);
+  if FStatus=nil then Exit;
+  S:=Format('Read-only | %d selected | Ctrl/Shift or checkbox | ?? = unreadable',[Length(FSelected)]);
   if FStatus.Caption<>S then FStatus.Caption:=S;
 end;
 
-procedure TEZMultiTypeView.GridSelectionChanged(Sender: TObject; ACol, ARow: Integer);
+procedure TEZMultiTypeView.SetBaseAddress(AAddress: PtrUInt; KeepSelection: Boolean);
 begin
-  UpdateSelectionStatus;
+  if AAddress>AddressLimit then Exit;
+  if not KeepSelection then ClearSelection;
+  FHover:=-1;
+  FView.Address:=AAddress;
+  FBaseAddress:=AAddress;
+  FAddressEdit.Text:=IntToHex(AAddress,SizeOf(PtrUInt)*2);
+  FView.update;
+  SyncScroll(not KeepSelection);
 end;
 
-procedure TEZMultiTypeView.SetBaseAddress(AAddress: PtrUInt);
+procedure TEZMultiTypeView.MoveRows(Count: Integer);
+var Delta,A,Limit: PtrUInt;
 begin
-  if AAddress>AddressLimit then
+  if not FReady then Exit;
+  if not SelectionCurrent then RefreshRows(nil);
+  if Count=0 then Exit;
+  Delta:=PtrUInt(Abs(Count))*PtrUInt(AddressStep);
+  Limit:=AddressLimit;
+  A:=FBaseAddress;
+  if A>Limit then A:=Limit;
+  if Count<0 then
   begin
-    MessageDlg('Address exceeds the target address space.',mtError,[mbOK],0);
+    if A<Delta then A:=A mod PtrUInt(AddressStep) else Dec(A,Delta);
+  end
+  else
+  begin
+    if Delta>Limit-A then
+      A:=A+((Limit-A) div PtrUInt(AddressStep))*PtrUInt(AddressStep)
+    else Inc(A,Delta);
+  end;
+  if A<>FBaseAddress then SetBaseAddress(A,True);
+end;
+
+procedure TEZMultiTypeView.SyncScroll(Recenter: Boolean);
+var Step,Limit,MaxIndex,Index,Back: PtrUInt;
+begin
+  if not FReady or FScrollSync then Exit;
+  FScrollSync:=True;
+  try
+    Step:=PtrUInt(AddressStep);
+    Limit:=AddressLimit;
+    if FBaseAddress>Limit then Exit;
+    if Recenter or (FBaseAddress<FScrollBase) or
+      ((FBaseAddress-FScrollBase) div Step>EZScrollWindow) then
+    begin
+      Back:=Min(QWord(FBaseAddress div Step),QWord(EZScrollWindow div 2));
+      FScrollBase:=FBaseAddress-Back*Step;
+    end;
+    MaxIndex:=(Limit-FScrollBase) div Step;
+    if MaxIndex>EZScrollWindow then MaxIndex:=EZScrollWindow;
+    Index:=(FBaseAddress-FScrollBase) div Step;
+    if (not Recenter) and (((Index=0) and (FScrollBase>=Step)) or
+       ((Index>=MaxIndex) and (MaxIndex=EZScrollWindow) and
+        ((Limit-FBaseAddress) div Step>0))) then
+    begin
+      Back:=Min(QWord(FBaseAddress div Step),QWord(EZScrollWindow div 2));
+      FScrollBase:=FBaseAddress-Back*Step;
+      MaxIndex:=(Limit-FScrollBase) div Step;
+      if MaxIndex>EZScrollWindow then MaxIndex:=EZScrollWindow;
+      Index:=(FBaseAddress-FScrollBase) div Step;
+    end;
+    FScroll.Max:=Max(1,Integer(MaxIndex));
+    FScroll.LargeChange:=Max(1,VisibleRows-1);
+    FScroll.Position:=Integer(Index);
+  finally
+    FScrollSync:=False;
+  end;
+end;
+
+procedure TEZMultiTypeView.ScrollList(Sender: TObject; ScrollCode: TScrollCode; var ScrollPos: Integer);
+var A,Limit,Offset: PtrUInt;
+begin
+  if FScrollSync or not FReady then Exit;
+  if not SelectionCurrent then
+  begin
+    RefreshRows(nil);
+    ScrollPos:=FScroll.Position;
     Exit;
   end;
-  FView.Address:=AAddress;
-  FAddressEdit.Text:=IntToHex(AAddress, SizeOf(PtrUInt)*2);
-  RefreshRows(nil);
+  if ScrollCode=scEndScroll then
+  begin
+    SyncScroll(False);
+    // LCL applies the var parameter after this callback returns.
+    ScrollPos:=FScroll.Position;
+    Exit;
+  end;
+  Limit:=AddressLimit;
+  Offset:=PtrUInt(Max(0,ScrollPos))*PtrUInt(AddressStep);
+  if (FScrollBase>Limit) or (Offset>Limit-FScrollBase) then
+  begin
+    ScrollPos:=FScroll.Position;
+    Exit;
+  end;
+  A:=FScrollBase+Offset;
+  FScrollSync:=True;
+  try
+    if A<>FBaseAddress then SetBaseAddress(A,True);
+  finally
+    FScrollSync:=False;
+  end;
 end;
 
 procedure TEZMultiTypeView.GoClick(Sender: TObject);
-var
-  S: string;
-  A: QWord;
+var S: string; A: QWord;
 begin
   S:=Trim(FAddressEdit.Text);
   if SameText(Copy(S,1,2),'0x') then Delete(S,1,2);
@@ -2264,100 +2648,107 @@ begin
 end;
 
 procedure TEZMultiTypeView.PageClick(Sender: TObject);
-var
-  Delta: PtrUInt;
 begin
-  Delta:=EZRowCount*AddressStep;
-  if TButton(Sender).Tag<0 then
-  begin
-    if FBaseAddress<Delta then SetBaseAddress(0)
-    else SetBaseAddress(FBaseAddress-Delta);
-  end
-  else if FBaseAddress<=AddressLimit-Delta then
-    SetBaseAddress(FBaseAddress+Delta);
+  MoveRows(TButton(Sender).Tag*Max(1,VisibleRows-1));
 end;
 
 procedure TEZMultiTypeView.ColumnsChanged(Sender: TObject);
-var
-  I, C: Integer;
 begin
-  if FGrid=nil then Exit;
-  C:=1;
-  for I:=0 to High(FTypes) do
-    if FTypes[I].Checked then Inc(C);
-  FGrid.ColCount:=C;
-  FGrid.Cells[0,0]:='Address';
-  FGrid.ColWidths[0]:=155;
-  C:=1;
-  for I:=0 to High(FTypes) do
-    if FTypes[I].Checked then
-    begin
-      FGrid.Cells[C,0]:=EZTypeNames[I];
-      FGrid.ColWidths[C]:=EZColumnWidths[I];
-      Inc(C);
-    end;
   RefreshRows(nil);
 end;
 
 procedure TEZMultiTypeView.RefreshRows(Sender: TObject);
-var
-  R, I, C: Integer;
-  A, Limit: PtrUInt;
-  B: TEZMemoryBytes;
-  Valid: TEZValidBytes;
-  Unreadable: Boolean;
-  S: string;
+var I,N,X,Y,W,LineY,RightEdge: Integer;
+    A,Limit: PtrUInt; B: TEZMemoryBytes; Valid: TEZValidBytes;
+    Unreadable,ResetContext: Boolean; Row: TEZListRow; C: TCanvas;
+    P: TPoint;
 begin
-  if (FGrid=nil) or (FView=nil) or FRefreshing then Exit;
+  if not FReady or FRefreshing or (FList=nil) then Exit;
   FRefreshing:=True;
   try
-  if not SelectionCurrent then
-  begin
-    if FBaseAddress<>FView.Address then
-      FAddressEdit.Text:=IntToHex(FView.Address, SizeOf(PtrUInt)*2);
-    FBaseAddress:=FView.Address;
-    FLastStep:=AddressStep;
-    FLastHandle:=processhandle;
-    FLastProcessId:=CurrentProcessId;
-    FLastLimit:=AddressLimit;
-    FGrid.Row:=1;
-    FGrid.ClearSelections;
-  end;
-  Limit:=AddressLimit;
-  FView.LoadMemoryRegion;
-  for R:=1 to EZRowCount do
-  begin
-    FillChar(Valid, SizeOf(Valid), 0);
-    FillChar(B, SizeOf(B), 0);
-    if TryRowAddress(R,A) then
+    ResetContext:=not SelectionCurrent;
+    if ResetContext then
     begin
-      S:=IntToHex(A, SizeOf(PtrUInt)*2);
-      for I:=0 to High(B) do
-        if A<=Limit-PtrUInt(I) then
-        begin
-          B[I]:=FView.getByte(A+PtrUInt(I), Unreadable);
-          Valid[I]:=not Unreadable;
-        end;
-    end
-    else S:='--';
-    if FGrid.Cells[0,R]<>S then FGrid.Cells[0,R]:=S;
-    C:=1;
-    for I:=0 to High(FTypes) do
-      if FTypes[I].Checked then
+      FBaseAddress:=FView.Address;
+      FLastStep:=AddressStep;
+      FLastHandle:=processhandle;
+      FLastProcessId:=CurrentProcessId;
+      FLastLimit:=AddressLimit;
+      FAddressEdit.Text:=IntToHex(FBaseAddress,SizeOf(PtrUInt)*2);
+      ClearSelection;
+      FHover:=-1;
+    end;
+    Limit:=AddressLimit;
+    C:=FList.FBuffer.Canvas;
+    C.Font.Assign(FList.Font);
+    FLineHeight:=Max(18,C.TextHeight('Ag')+3);
+    FValuesLeft:=Max(140,46+C.TextWidth(StringOfChar('0',SizeOf(PtrUInt)*2)));
+    if FList.ClientWidth<FValuesLeft+110 then FValuesLeft:=Max(70,FList.ClientWidth div 2);
+    LayoutHeader;
+    RightEdge:=Max(FValuesLeft+1,FList.ClientWidth-8);
+    Y:=0;
+    N:=0;
+    SetLength(FRows,0);
+    if FBaseAddress<=Limit then
+    begin
+      A:=FBaseAddress;
+      FView.LoadMemoryRegion;
+      while Y<FList.ClientHeight do
       begin
-        try
-          S:=EZValueText(I,B,Valid);
-        except
-          S:='??';
+        FillChar(B,SizeOf(B),0);
+        FillChar(Valid,SizeOf(Valid),0);
+        if processhandle<>0 then
+          for I:=0 to High(B) do
+            if PtrUInt(I)<=Limit-A then
+            begin
+              B[I]:=FView.getByte(A+PtrUInt(I),Unreadable);
+              Valid[I]:=not Unreadable;
+            end;
+        Row.Address:=A;
+        Row.Top:=Y;
+        X:=FValuesLeft;
+        LineY:=5;
+        for I:=0 to High(FTypes) do
+        begin
+          Row.Text[I]:='';
+          if FTypes[I].Checked then
+          begin
+            try Row.Text[I]:=EZValueText(I,B,Valid)+EZTypeSuffix[I]+';'
+            except Row.Text[I]:='??'+EZTypeSuffix[I]+';'; end;
+            W:=C.TextWidth(Row.Text[I])+14;
+            if (X>FValuesLeft) and (X+W>RightEdge) then
+            begin
+              X:=FValuesLeft;
+              Inc(LineY,FLineHeight);
+            end;
+            Row.TokenX[I]:=X;
+            Row.TokenY[I]:=LineY;
+            Inc(X,W);
+          end;
         end;
-        if FGrid.Cells[C,R]<>S then FGrid.Cells[C,R]:=S;
-        Inc(C);
+        Row.Height:=Max(30,LineY+FLineHeight+5);
+        SetLength(FRows,N+1);
+        FRows[N]:=Row;
+        Inc(N);
+        Inc(Y,Row.Height);
+        if PtrUInt(AddressStep)>Limit-A then Break;
+        Inc(A,AddressStep);
       end;
-  end;
+    end;
+    FHover:=-1;
+    if FMouseInside and FList.HandleAllocated then
+    begin
+      P:=FList.ScreenToClient(Mouse.CursorPos);
+      if (P.X>=0) and (P.X<FList.ClientWidth) and (P.Y>=0) and (P.Y<FList.ClientHeight) then
+        FHover:=RowAt(P.Y)
+      else FMouseInside:=False;
+    end;
+    SyncScroll(ResetContext);
+    UpdateSelectionStatus;
+    FList.Invalidate;
   finally
     FRefreshing:=False;
   end;
-  UpdateSelectionStatus;
 end;
 
 function THexView.MultiTypeSelectedAddresses: TEZSelectedAddresses;
@@ -2370,9 +2761,15 @@ end;
 procedure THexView.EnableMultiTypeView;
 begin
   if FMultiTypePanel<>nil then Exit;
-  FMultiTypePanel:=TEZMultiTypeView.CreateForView(Self);
-  mbCanvas.Visible:=False;
-  verticalscrollbar.Visible:=False;
+  DisableAlign;
+  try
+    mbCanvas.Visible:=False;
+    verticalscrollbar.Visible:=False;
+    statusbar.Visible:=False;
+    FMultiTypePanel:=TEZMultiTypeView.CreateForView(Self);
+  finally
+    EnableAlign;
+  end;
   PopupMenu:=nil;
   FMultiTypePanel.BringToFront;
 end;
@@ -3376,6 +3773,7 @@ procedure THexView.hexviewResize(sender: TObject);
 var oldsizex,oldsizey: integer;
     seperatorcount: integer;
 begin
+  if FMultiTypePanel<>nil then Exit;
   if UseRelativeBase then
   begin
     addresswidth:=offscreenbitmap.Canvas.TextWidth('+'+inttohex(fAddress,8));
