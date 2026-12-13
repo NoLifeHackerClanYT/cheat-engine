@@ -1,0 +1,78 @@
+name: EZ GAME - Windows x64 build
+
+on:
+  push:
+    branches:
+      - master
+      - development
+      - 'ci/**'
+      - 'feature/**'
+  pull_request:
+    branches: [master, development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Lazarus 2.2.2 and FPC 3.2.2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'lazarus-2.2.2-fpc-3.2.2-win64.exe'
+          $url = 'https://downloads.sourceforge.net/project/lazarus/Lazarus%20Windows%2064%20bits/Lazarus%202.2.2/lazarus-2.2.2-fpc-3.2.2-win64.exe'
+          & curl.exe --fail --location --retry 4 --retry-delay 5 --output $installer $url
+          if ($LASTEXITCODE -ne 0) { throw 'Lazarus download failed' }
+          $dir = 'C:\lazarus'
+          $p = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',[string]::Concat('/DIR=', $dir)) -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Lazarus installation failed: $($p.ExitCode)" }
+          $fpcDir = Join-Path $dir 'fpc\3.2.2\bin\x86_64-win64'
+          if (!(Test-Path (Join-Path $dir 'lazbuild.exe')) -or !(Test-Path (Join-Path $fpcDir 'fpc.exe'))) { throw 'Compiler installation incomplete' }
+          $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $fpcDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Compile native Windows x64 application
+        working-directory: Cheat Engine
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $PWD 'bin\cheatengine-x86_64.exe'
+          $log = Join-Path $env:GITHUB_WORKSPACE 'build.log'
+          if (Test-Path $exe) { Remove-Item $exe -Force }
+          $pcp = Join-Path $env:RUNNER_TEMP 'lazarus-config'
+          & fpc.exe -iV
+          if ($LASTEXITCODE -ne 0) { throw 'FPC version check failed' }
+          & lazbuild.exe '--lazarusdir=C:\lazarus' "--pcp=$pcp" '--build-mode=Release 64-Bit' -B 'cheatengine.lpi' 2>&1 | Tee-Object -FilePath $log
+          $exitCode = $LASTEXITCODE
+          if ($exitCode -ne 0) { throw "Lazarus build failed: $exitCode" }
+          if (!(Test-Path $exe)) { throw "Expected executable missing: $exe" }
+          Get-Item $exe | Format-List Name,Length,LastWriteTime
+          Get-FileHash $exe -Algorithm SHA256
+
+      - name: Upload compiler log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-build-log
+          path: build.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload compiled application
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ez-game-windows-x64
+          path: Cheat Engine/bin/cheatengine-x86_64.exe
+          if-no-files-found: error
+          retention-days: 7
