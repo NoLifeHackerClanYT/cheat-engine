@@ -2786,7 +2786,8 @@ begin
 end;
 
 procedure TMemoryBrowser.FormCreate(Sender: TObject);
-var x: array of integer;
+var multiTypeMenu: TMenuItem;
+  x: array of integer;
   reg: tregistry;
   f: TFont;
   i: integer;
@@ -2852,6 +2853,11 @@ begin
 
   hexview.OnKeyDown:=hexviewKeyDown;
   hexview.Name:='HexadecimalView';
+
+  multiTypeMenu:=TMenuItem.Create(memorypopup);
+  multiTypeMenu.Caption:='Multi-Type Memory Viewer...';
+  multiTypeMenu.OnClick:=hexview.OpenMultiTypeView;
+  memorypopup.Items.Insert(0, multiTypeMenu);
 
 
 
