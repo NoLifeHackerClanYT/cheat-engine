@@ -17,7 +17,7 @@ uses
 {$ENDIF}
   Classes,  sysUtils, forms, controls, StdCtrls, ExtCtrls, comctrls, graphics,
   lmessages, menus,  math,
-  Clipbrd,dialogs, changelist, maps, contnrs,
+  Clipbrd,dialogs, Grids, changelist, maps, contnrs,
   strutils, lazutf8, lazutf16, lcltype, LCLIntf
 {$ifdef USELAZFREETYPE}
   ,cefreetype,FPCanvas, EasyLazFreeType, LazFreeTypeFontCollection, LazFreeTypeIntfDrawer,
@@ -230,6 +230,7 @@ type
     procedure LockRowsize(size: integer=0);
     procedure setLockedRowsize(s: integer);
     procedure UnlockRowsize;
+    procedure OpenMultiTypeView(Sender: TObject);
     procedure CopySelectionToClipboard;
     procedure GetSelectionRange(var start: ptruint; var stop: ptruint);
     procedure PasteFromClipboard;
@@ -1915,6 +1916,3273 @@ begin
   except
   end;
   {$ENDIF}
+end;
+
+type
+  TEZMultiTypeView = class(TForm)
+  private
+    FView: THexView;
+    FGrid: TStringGrid;
+    FAddressEdit: TEdit;
+    FStepCombo: TComboBox;
+    FTypes: array[0..6] of TCheckBox;
+    FStatus: TLabel;
+    FTimer: TTimer;
+    FBaseAddress: PtrUInt;
+    function AddressStep: Integer;
+    procedure SetBaseAddress(AAddress: PtrUInt);
+    procedure RefreshRows(Sender: TObject);
+    procedure ColumnsChanged(Sender: TObject);
+    procedure GoClick(Sender: TObject);
+    procedure PageClick(Sender: TObject);
+  public
+    constructor CreateForView(AView: THexView);
+  end;
+
+const
+  EZRowCount = 32;
+  EZTypeNames: array[0..6] of string =
+    ('Hex (4 bytes)', 'Byte', 'Word', 'DWORD', 'QWORD', 'Float', 'Double');
+  EZColumnWidths: array[0..6] of Integer =
+    (120, 65, 80, 120, 185, 155, 190);
+
+type
+  TEZMemoryBytes = array[0..7] of Byte;
+  TEZValidBytes = array[0..7] of Boolean;
+
+function EZValueText(AType: Integer; const B: TEZMemoryBytes;
+  const Valid: TEZValidBytes): string;
+var
+  N, I: Integer;
+  Bits: QWord;
+  DwordBits: LongWord;
+  F: Single;
+  D: Double;
+  Signed32: LongInt;
+  Signed64: Int64;
+begin
+  case AType of
+    0, 3, 5: N:=4;
+    1: N:=1;
+    2: N:=2;
+    4, 6: N:=8;
+    else Exit('?');
+  end;
+  Bits:=0;
+  for I:=0 to N-1 do
+  begin
+    if not Valid[I] then Exit('??');
+    Bits:=Bits or (QWord(B[I]) shl (I*8));
+  end;
+  case AType of
+    0: Result:=IntToHex(Bits, 8);
+    1, 2: Result:=IntToStr(Bits);
+    3:
+      begin
+        DwordBits:=LongWord(Bits);
+        Move(DwordBits, Signed32, SizeOf(Signed32));
+        Result:=IntToStr(Signed32);
+      end;
+    4:
+      begin
+        Move(Bits, Signed64, SizeOf(Signed64));
+        Result:=IntToStr(Signed64);
+      end;
+    5:
+      begin
+        DwordBits:=LongWord(Bits);
+        if (DwordBits and $7F800000)=$7F800000 then
+        begin
+          if (DwordBits and $007FFFFF)<>0 then Exit('NaN');
+          if (DwordBits and $80000000)<>0 then Exit('-Inf');
+          Exit('+Inf');
+        end;
+        Move(DwordBits, F, SizeOf(F));
+        Result:=FloatToStrF(F, ffGeneral, 9, 0);
+      end;
+    6:
+      begin
+        if (Bits and QWord($7FF0000000000000))=QWord($7FF0000000000000) then
+        begin
+          if (Bits and QWord($000FFFFFFFFFFFFF))<>0 then Exit('NaN');
+          if (Bits and QWord($8000000000000000))<>0 then Exit('-Inf');
+          Exit('+Inf');
+        end;
+        Move(Bits, D, SizeOf(D));
+        Result:=FloatToStrF(D, ffGeneral, 17, 0);
+      end;
+    else Result:='?';
+  end;
+end;
+
+constructor TEZMultiTypeView.CreateForView(AView: THexView);
+var
+  Toolbar, TypeBar: TPanel;
+  L: TLabel;
+  Btn: TButton;
+  I, X: Integer;
+begin
+  inherited CreateNew(nil);
+  FView:=AView;
+  Caption:='Multi-Type Memory Viewer';
+  Position:=poScreenCenter;
+  Width:=1100;
+  Height:=600;
+  Constraints.MinWidth:=700;
+  Constraints.MinHeight:=320;
+
+  Toolbar:=TPanel.Create(Self);
+  Toolbar.Parent:=Self;
+  Toolbar.Align:=alTop;
+  Toolbar.Height:=40;
+  Toolbar.BevelOuter:=bvNone;
+
+  L:=TLabel.Create(Self);
+  L.Parent:=Toolbar;
+  L.SetBounds(8, 12, 55, 20);
+  L.Caption:='Address:';
+
+  FAddressEdit:=TEdit.Create(Self);
+  FAddressEdit.Parent:=Toolbar;
+  FAddressEdit.SetBounds(70, 7, 170, 25);
+  FAddressEdit.MaxLength:=18;
+
+  Btn:=TButton.Create(Self);
+  Btn.Parent:=Toolbar;
+  Btn.SetBounds(246, 7, 60, 25);
+  Btn.Caption:='Go';
+  Btn.OnClick:=GoClick;
+  Btn.Default:=True;
+
+  Btn:=TButton.Create(Self);
+  Btn.Parent:=Toolbar;
+  Btn.SetBounds(312, 7, 78, 25);
+  Btn.Caption:='Previous';
+  Btn.Tag:=-1;
+  Btn.OnClick:=PageClick;
+
+  Btn:=TButton.Create(Self);
+  Btn.Parent:=Toolbar;
+  Btn.SetBounds(396, 7, 78, 25);
+  Btn.Caption:='Next';
+  Btn.Tag:=1;
+  Btn.OnClick:=PageClick;
+
+  L:=TLabel.Create(Self);
+  L.Parent:=Toolbar;
+  L.SetBounds(488, 12, 75, 20);
+  L.Caption:='Byte step:';
+
+  FStepCombo:=TComboBox.Create(Self);
+  FStepCombo.Parent:=Toolbar;
+  FStepCombo.SetBounds(570, 7, 65, 25);
+  FStepCombo.Style:=csDropDownList;
+  FStepCombo.Items.Add('1');
+  FStepCombo.Items.Add('2');
+  FStepCombo.Items.Add('4');
+  FStepCombo.Items.Add('8');
+  FStepCombo.ItemIndex:=2;
+  FStepCombo.OnChange:=RefreshRows;
+
+  TypeBar:=TPanel.Create(Self);
+  TypeBar.Parent:=Self;
+  TypeBar.Align:=alTop;
+  TypeBar.Top:=Toolbar.Height;
+  TypeBar.Height:=36;
+  TypeBar.BevelOuter:=bvNone;
+  X:=8;
+  for I:=0 to High(FTypes) do
+  begin
+    FTypes[I]:=TCheckBox.Create(Self);
+    FTypes[I].Parent:=TypeBar;
+    FTypes[I].Caption:=EZTypeNames[I];
+    FTypes[I].AutoSize:=True;
+    FTypes[I].Left:=X;
+    FTypes[I].Top:=8;
+    FTypes[I].Checked:=True;
+    Inc(X, FTypes[I].Width+14);
+    FTypes[I].OnChange:=ColumnsChanged;
+  end;
+
+  FStatus:=TLabel.Create(Self);
+  FStatus.Parent:=Self;
+  FStatus.Align:=alBottom;
+  FStatus.AutoSize:=False;
+  FStatus.Height:=24;
+
+  FGrid:=TStringGrid.Create(Self);
+  FGrid.Parent:=Self;
+  FGrid.Align:=alClient;
+  FGrid.FixedCols:=0;
+  FGrid.FixedRows:=1;
+  FGrid.RowCount:=EZRowCount+1;
+  FGrid.Options:=FGrid.Options-[goEditing]+[goColSizing,goRowSelect];
+  FGrid.Font.Name:='Consolas';
+  FGrid.Font.Size:=10;
+
+  if AView.HasSelection then
+    FBaseAddress:=AView.SelectionStart
+  else
+    FBaseAddress:=AView.Address;
+  FAddressEdit.Text:=IntToHex(FBaseAddress, SizeOf(PtrUInt)*2);
+  ColumnsChanged(nil);
+
+  FTimer:=TTimer.Create(Self);
+  FTimer.Interval:=350;
+  FTimer.OnTimer:=RefreshRows;
+  FTimer.Enabled:=True;
+end;
+
+function TEZMultiTypeView.AddressStep: Integer;
+begin
+  case FStepCombo.ItemIndex of
+    0: Result:=1;
+    1: Result:=2;
+    3: Result:=8;
+    else Result:=4;
+  end;
+end;
+
+procedure TEZMultiTypeView.SetBaseAddress(AAddress: PtrUInt);
+begin
+  FBaseAddress:=AAddress;
+  FAddressEdit.Text:=IntToHex(FBaseAddress, SizeOf(PtrUInt)*2);
+  RefreshRows(nil);
+end;
+
+procedure TEZMultiTypeView.GoClick(Sender: TObject);
+var
+  S: string;
+  A: QWord;
+begin
+  S:=Trim(FAddressEdit.Text);
+  if SameText(Copy(S,1,2),'0x') then Delete(S,1,2);
+  if (Length(S)>0) and (S[1]='
+begin
+  MemoryMap.clear; //erase the old data, memory access will fill it when needed
+end;
+
+
+function THexView.GetPageInfo(a: ptruint): PPageInfo;
+var
+    p: TPageInfo;
+    x: ptrUint;
+begin
+  a:=a and (not $fff);
+  result:=memorymap.GetDataPtr(a);
+  if result=nil then
+  begin
+    //get memory page info
+    p.baseaddress:=a;
+    x:=0;
+    p.readable:=readprocessmemory(processhandle, pointer(a), @p.data[0], 4096,x);
+    if p.readable then
+{$IFDEF STANDALONEHV}
+      p.inModule:=(a and (1 shl 12))>0
+{$else}
+      p.inModule:=((fcr3=0) and symhandler.inModule(a))
+{$ENDIF}
+    else
+      p.inModule:=false;
+
+{$ifdef asserthexviewisthreadsafe}
+    if mainthreadid<>getcurrentthreadid then raise exception.create('Do not touch the hexview from other threads');
+{$endif}
+    if memorymap.HasId(a)=false then
+      memorymap.Add(a, p);
+
+    result:=memorymap.GetDataPtr(a);
+  end;
+end;
+
+function THexView.inModule(a: ptrUint): boolean;
+var
+    pi: PPageInfo;
+begin
+  pi:=GetPageInfo(a);
+  result:=pi.readable and pi.inModule;
+end;
+
+procedure THexView.setByte(a: ptrUint;value: byte);
+var br: ptrUint;
+begin
+  WriteProcessMemory(processhandle, pointer(a),@value,1,br);
+end;
+
+function THexView.getByte(a: ptrUint; var unreadable: boolean): byte; overload;
+var
+  pi: PPageinfo;
+  offset: word;
+begin
+  pi:=getPageInfo(a);
+
+  offset:=a-pi.baseaddress;
+
+  unreadable:=not pi.readable;
+  if pi.readable then
+    result:=pi.data[offset]
+  else
+    result:=0;
+end;
+
+function THexView.getByte(a: ptrUint): string; overload;
+var err: boolean;
+    b: byte;
+begin
+  b:=getbyte(a,err);
+  if err then
+    result:='??'
+  else
+    result:=inttohex(b,2);
+
+end;
+
+function THexView.getWord(a: ptrUint): string;
+var
+  w: word;
+  pw: pbytearray;
+  err,err2: boolean;
+begin
+  pw:=@w;
+  pw[0]:=getbyte(a,err);
+  pw[1]:=getbyte(a+1,err2);
+
+  if err or err2 then
+    result:='????'
+  else
+    result:=inttohex(w,4);
+end;
+
+function THexView.getQWordValue(a: ptruint; out unreadable: boolean): qword;
+var
+  qw: qword;
+  pqw: pbytearray;
+  err,err2,err3,err4, err5, err6, err7, err8: boolean;
+begin
+  pqw:=@qw;
+  pqw[0]:=getbyte(a,err);
+  pqw[1]:=getbyte(a+1,err2);
+  pqw[2]:=getbyte(a+2,err3);
+  pqw[3]:=getbyte(a+3,err4);
+  pqw[4]:=getbyte(a+4,err5);
+  pqw[5]:=getbyte(a+5,err6);
+  pqw[6]:=getbyte(a+6,err7);
+  pqw[7]:=getbyte(a+7,err8);
+
+  unreadable:=err or err2 or err3 or err4 or err5 or err6 or err7 or err8;
+  result:=qw;
+end;
+
+function THexView.getQWord(a: ptrUint): string;
+var
+  qw: qword;
+  err: boolean;
+begin
+  qw:=getqwordValue(a,err);
+  if err then
+    result:='????????????????'
+  else
+    result:=inttohex(qw,16);
+end;
+
+
+function THexView.getDWord(a: ptrUint): string;
+var
+  dw: dword;
+  pdw: pbytearray;
+  err,err2,err3,err4: boolean;
+begin
+  pdw:=@dw;
+  pdw[0]:=getbyte(a,err);
+  pdw[1]:=getbyte(a+1,err2);
+  pdw[2]:=getbyte(a+2,err3);
+  pdw[3]:=getbyte(a+3,err4);
+
+  if err or err2 or err3 or err4 then
+    result:='????????'
+  else
+    result:=inttohex(dw,8);
+end;
+
+function THexView.getByteDec(a: ptrUint; full: boolean=false): string;
+var
+  b: byte;
+  pb: pbytearray;
+  err: boolean;
+begin
+  b:=getbyte(a,err);
+
+  if err then
+    result:='???'
+  else
+    result:=inttostr(b);
+
+  if (not full) and (length(result)>5) then
+    result:=copy(result,1,2)+'...';
+end;
+
+function THexView.getWordDec(a: ptrUint; full: boolean=false): string;
+var
+  w: word;
+  pw: pbytearray;
+  err,err2: boolean;
+begin
+  pw:=@w;
+  pw[0]:=getbyte(a,err);
+  pw[1]:=getbyte(a+1,err2);
+
+  if err or err2 then
+    result:='???'
+  else
+    result:=inttostr(w);
+
+  if (not full) and (length(result)>7) then
+    result:=copy(result,1,4)+'...';
+end;
+
+function THexView.getDWordDec(a: ptrUint; full: boolean=false): string;
+var
+  dw: dword;
+  pdw: pbytearray;
+  err,err2,err3,err4: boolean;
+begin
+  pdw:=@dw;
+  pdw[0]:=getbyte(a,err);
+  pdw[1]:=getbyte(a+1,err2);
+  pdw[2]:=getbyte(a+2,err3);
+  pdw[3]:=getbyte(a+3,err4);
+
+  if err or err2 or err3 or err4 then
+    result:='???'
+  else
+    result:=inttostr(dw);
+
+  if (not full) and (length(result)>11) then
+    result:=copy(result,1,8)+'...';
+end;
+
+function THexView.getQWordDec(a: ptrUint; full: boolean=false): string;
+var
+  qw: qword;
+  pqw: pbytearray;
+  err,err2,err3,err4,err5,err6,err7,err8: boolean;
+begin
+  pqw:=@qw;
+  pqw[0]:=getbyte(a,err);
+  pqw[1]:=getbyte(a+1,err2);
+  pqw[2]:=getbyte(a+2,err3);
+  pqw[3]:=getbyte(a+3,err4);
+  pqw[4]:=getbyte(a+4,err5);
+  pqw[5]:=getbyte(a+5,err6);
+  pqw[6]:=getbyte(a+6,err7);
+  pqw[7]:=getbyte(a+7,err8);
+
+  if err or err2 or err3 or err4 or err5 or err6 or err7 or err8 then
+    result:='???'
+  else
+    result:=inttostr(qw);
+
+  if (not full) and (length(result)>20) then
+    result:=copy(result,1,18)+'...';
+end;
+
+function THexView.getSingle(a: ptrUint; full: boolean=false): string;
+var
+  s: single;
+  ps: pbytearray;
+  err,err2,err3,err4: boolean;
+begin
+  ps:=@s;
+  ps[0]:=getbyte(a,err);
+  ps[1]:=getbyte(a+1,err2);
+  ps[2]:=getbyte(a+2,err3);
+  ps[3]:=getbyte(a+3,err4);
+
+  if err or err2 or err3 or err4 then
+    result:='???'
+  else
+    result:=format('%f',[s]);
+
+
+  if (not full) and (length(result)>11) then
+    result:=copy(result,1,8)+'...';
+end;
+
+function THexView.getDouble(a: ptrUint; full: boolean=false): string;
+var
+  d: double;
+  pd: pbytearray;
+  err,err2,err3,err4,err5,err6,err7,err8: boolean;
+begin
+  pd:=@d;
+  pd[0]:=getbyte(a,err);
+  pd[1]:=getbyte(a+1,err2);
+  pd[2]:=getbyte(a+2,err3);
+  pd[3]:=getbyte(a+3,err4);
+  pd[4]:=getbyte(a+4,err5);
+  pd[5]:=getbyte(a+5,err6);
+  pd[6]:=getbyte(a+6,err7);
+  pd[7]:=getbyte(a+7,err8);
+
+
+  if err or err2 or err3 or err4 or err5 or err6 or err7 or err8 then
+    result:='???'
+  else
+    result:=format('%f',[d]);
+
+  if (not full) and (length(result)>20) then
+    result:=copy(result,1,18)+'...';
+end;
+
+function THexView.getCustomTypeValue(a: ptruint; full: boolean=false): string;
+var
+  bytes: array of byte;
+  i: integer;
+  err: boolean;
+  f: single;
+begin
+  setlength(bytes, customtype.bytesize);
+  for i:=0 to customtype.bytesize-1 do
+  begin
+    bytes[i]:=getbyte(a+i, err);
+    if err then
+      exit('???');
+  end;
+
+  if customtype.scriptUsesString then
+  begin
+    result:=customtype.ConvertDataToString(@bytes[0],a);
+  end
+  else
+  if CustomType.scriptUsesFloat then
+  begin
+    f:=CustomType.ConvertDataToFloat(@bytes[0],a);
+    result:=format('%f',[f]);
+  end
+  else
+  begin
+    i:=customtype.ConvertDataToInteger(@bytes[0],a);
+    result:=format('%d',[i]);
+  end;
+
+  if (not full) and (length(result)>customtype.bytesize*2+customtype.bytesize-1) then
+    result:=copy(result,1,customtype.bytesize*2+customtype.bytesize-4)+'...';
+
+end;
+
+function THexView.getChar(a: ptrUint; out charlength: integer): string;
+var err: boolean;
+    w: word;
+    b,b2: byte;
+    dw: dword;
+
+    wc: widechar;
+
+    ws: WideString;
+
+    c: TUTF8Char;
+    i,l: integer;
+
+begin
+
+  charlength:=1;
+  b:=getbyte(a,err);
+  if err then
+  begin
+    result:='?';
+    exit;
+  end;
+
+  if fCharEncoding=ceAscii then
+  begin
+    if b in [0..31] then
+      result:='.'
+    else
+      result:=chr(b);
+  end
+  else
+  if fCharEncoding=ceCodepage then
+  begin
+    result:=chr(b);
+  end
+  else
+  if fCharEncoding=ceutf8 then
+  begin
+    dw:=getDwordValue(a, err);
+
+    if err then exit('?');
+
+    l:=UTF8CharacterLength(pchar(@dw));
+    if l=0 then l:=1;
+    charlength:=l;
+
+    setlength(result,l);
+    CopyMemory(@result[1], @dw, l);
+
+  end
+  else
+  if fCharEncoding=ceUtf16 then
+  begin
+    dw:=getDwordValue(a, err);
+
+    if err then exit('?');
+
+    l:=UTF16CharacterLength(pwidechar(@dw));
+    if l=0 then l:=1;
+    charlength:=l*sizeof(widechar);
+
+    if l>1 then
+    asm
+      nop;
+    end;
+    setlength(ws, l);
+    copymemory(@ws[1], @dw,l*sizeof(widechar));
+
+    result:=ws;
+    {
+    b2:=getByte(a+1,err);
+    if err then
+      result:='?'
+    else
+    begin
+      w:=(b2 shl 8)+b;
+      wc:=widechar(w);
+
+      result:=wc;
+    end; }
+  end;
+end;
+
+function THexView.getDwordValue(a: ptruint; out unreadable: boolean): dword;
+var
+  pdw: PByteArray;
+begin
+  pdw:=@result;
+  pdw[0]:=getbyte(a,unreadable);
+  if not unreadable then
+    pdw[1]:=getbyte(a+1,unreadable);
+
+  if not unreadable then
+    pdw[2]:=getbyte(a+2,unreadable);
+
+  if not unreadable then
+    pdw[3]:=getbyte(a+3,unreadable);
+end;
+
+function THexView.getUTF8CharByteLength(a: ptruint): integer;
+var
+  dw: dword;
+
+  err: boolean;
+begin
+  dw:=getDwordValue(a, err);
+  if not err then
+    result:=max(1,UTF8CharacterLength(pchar(@dw)))
+  else
+    result:=1;
+end;
+
+function THexView.getUTF16CharByteLength(a: ptruint): integer;
+var
+  dw: dword;
+
+  err: boolean;
+begin
+  dw:=getDwordValue(a, err);
+  if not err then
+    result:=max(2,UTF16CharacterLength(pwidechar(@dw))*sizeof(widechar))
+  else
+    result:=2;
+end;
+
+
+procedure THexView.render;
+var
+  currentaddress: ptrUint;
+
+  i,j: integer;
+  x: word;
+  cheader: string; //header for the char part
+  bheader: string; //header for the byte part
+  bytepos: integer;
+  initialoffset: byte;
+  seperators: array of integer;
+  seperatorindex: integer;
+
+  itemnr: integer;
+  displaythis: boolean;
+
+  seperatorshift: integer;
+  seperatormask: integer;
+  bps: integer;
+
+  compareToAddress: ptruint;
+  different: boolean;
+
+{$IFNDEF STANDALONEHV}
+  bp: PBreakpoint;
+{$ENDIF}
+
+
+  char: string;
+  nextCharAddress: ptruint;
+  lastcharsize: integer;
+
+  selectedcharsize: integer;
+
+  unreadable: boolean;
+  s: string;
+  v_qword: int64;
+  v_double: double absolute v_qword;
+  v_byte: shortint absolute v_qword;
+  v_word: smallint absolute v_qword;
+  v_int: integer absolute v_qword;
+  v_float: single absolute v_qword;
+
+  displayOffset: ptruint;
+
+  starttime: qword;
+  b: tbitmap;
+
+  w,h: integer;
+  fontcolor: tcolor;
+
+begin
+  starttime:=gettickcount64;
+  displayOffset:=0;
+  if bytesperline<=0 then exit;
+  if Parent=nil then exit;
+
+  if displayType=dtByte then
+  begin
+    bps:=fbytesPerSeperator;
+    if (bps<>0) and ((bytesperline mod bps)>0) then
+      bps:=0;
+  end
+  else
+    bps:=0;
+
+
+  case bps of
+    8: seperatorshift:=3;
+    4: seperatorshift:=2;
+    2: seperatorshift:=1;
+    else seperatorshift:=0;
+  end;
+  seperatormask:=bps-1;
+
+  {$ifdef USELAZFREETYPE}
+  if (not UseOriginalRenderingSystem) and (IntfImage<>nil) then
+  begin
+    w:=offscreenBitmap.Width;
+    h:=offscreenBitmap.Height;
+    if (IntfImage.Width<>w) or (IntfImage.Height<>h) then
+      IntfImage.SetSize(w, h);
+
+    drawer.FillPixels(TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.brush.Color)));
+  end;
+  {$endif}
+
+
+
+  setlength(seperators, bytesperline shr seperatorshift);
+  seperatorindex:=0;
+
+  currentaddress:=fAddress;
+  nextCharAddress:=currentaddress;
+
+
+
+
+  if not useRelativeBase then
+  begin
+{$ifdef USELAZFREETYPE}
+    if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+      drawer.DrawText(memoryInfo, FTFont,0,0, TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+    else
+{$endif}
+    offscreenbitmap.Canvas.TextOut(0,0,memoryInfo)
+  end
+  else
+  begin
+{$ifdef USELAZFREETYPE}
+    if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+      drawer.DrawText(' '+inttohex(RelativeBase,8)+' : '+memoryInfo, FTFont,0,0, TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+    else
+{$endif}
+    offscreenbitmap.Canvas.TextOut(0,0,' '+inttohex(RelativeBase,8)+' : '+memoryInfo);
+  end;
+
+{$ifdef USELAZFREETYPE}
+  if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+    drawer.DrawText(rsAddress, FTFont,0,textheight, TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+  else
+{$endif}
+    offscreenbitmap.Canvas.TextOut(0, textheight, rsAddress);
+
+
+
+  bheader:='';
+  cheader:='';
+
+  //(re)initialize the changelist (only has affect if the size is different)
+  changelist.Initialize(currentAddress, totallines*bytesperline);
+  different:=false;
+
+
+  //create header
+  initialoffset:=currentaddress and $f;
+
+
+  if not UseRelativeBase then
+  begin
+    if usedRelativeBase then
+    begin
+      if fAddress<ptrUint($100000000) then
+        addresswidth:=addresswidthdefault
+      else
+        addresswidth:=offscreenbitmap.Canvas.TextWidth(inttohex(fAddress,8));
+
+      usedRelativeBase:=false; //only need to do this once (saves a small amount of cpu, actually neglible, but still...)
+    end;
+  end
+  else
+  begin
+    if not usedRelativeBase then
+    begin
+      addresswidth:=offscreenbitmap.Canvas.TextWidth('+'+inttohex(fAddress,8));
+      usedRelativeBase:=true;
+    end;
+
+    //displayOffset:=faddress-(fAddress+RelativeBase);
+    displayOffset:=RelativeBase;
+  end;
+
+  bytestart:=addresswidth+8;
+
+  charstart:=bytestart+bytesperline*byteSizeWithoutChar;
+
+  case displayType of //check if unaligned, and if so, add some extra space
+    dtWord, dtWordDec: if (bytesperline mod 2)>0 then inc(charstart, byteSizeWithoutChar*(bytesperline mod 2));
+    dtDWord, dtDwordDec, dtSingle: if (bytesperline mod 4)>0 then inc(charstart, byteSizeWithoutChar*(bytesperline mod 4));
+    dtQword, dtQwordDec, dtDouble: if (bytesperline mod 8)>0 then inc(charstart, byteSizeWithoutChar*(bytesperline mod 8));
+    dtCustom: if (bytesperline mod fcustomtype.bytesize)>0 then inc(charstart, byteSizeWithoutChar*(bytesperline mod fcustomtype.bytesize));
+  end;
+
+  for i:=0 to bytesperline-1 do
+  begin
+    case displayType of
+      dtByte: bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+' ';
+      dtByteDec: bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+'  ';
+      dtWord, dtWordDec: if (i mod 2)=0 then bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+' ' else bheader:=bHeader+'   ';
+      dtDWord, dtDwordDec, dtSingle: if (i mod 4)=0 then bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+' ' else bheader:=bHeader+'   ';
+      dtQword, dtQwordDec, dtDouble: if (i mod 8)=0 then bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+' ' else bheader:=bHeader+'   ';
+      dtCustom: if (i mod fcustomtype.bytesize)=0 then bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+' ' else bheader:=bHeader+'   ';
+    end;
+
+    cheader:=cheader+inttohex((initialoffset+i) and $f,1);
+
+    if (((initialoffset+i) and seperatormask)=seperatormask) and (i<>bytesperline-1) then
+    begin
+      seperators[seperatorindex]:=i;
+      inc(seperatorindex);
+    end;
+  end;
+
+//  bheader:='bpl='+inttostr(bytesperline)+' bytesize='+inttostr(bytesize)+' width='+inttostr(mbcanvas.width);
+{$ifdef USELAZFREETYPE}
+  if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+  begin
+    drawer.DrawText(bheader, FTFont,bytestart,textheight, TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop]);
+    drawer.DrawText(cheader, FTFont,charstart,textheight, TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop]);
+  end
+  else
+{$endif}
+  begin
+    offscreenbitmap.Canvas.TextOut(bytestart,textheight, bheader);
+    offscreenbitmap.Canvas.TextOut(charstart,textheight, cheader);
+  end;
+
+
+
+  itemnr:=0;
+  selectedcharsize:=1;
+
+  if isEditing then
+  begin
+
+    case CharEncoding of
+      ceAscii: selectedcharsize:=1;
+      ceCodePage: selectedcharsize:=1;
+      ceUtf8: selectedcharsize:=getUTF8CharByteLength(selected);
+      ceUtf16: selectedcharsize:=getUTF16CharByteLength(selected);
+    end;
+
+  end;
+
+  for i:=0 to totallines-1 do
+  begin
+
+    if UseRelativeBase then
+    begin
+      if currentaddress>=RelativeBase then
+      begin
+        {$ifdef USELAZFREETYPE}
+        if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          drawer.DrawText('+'+inttohex(currentaddress-RelativeBase,8), FTFont,0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+        else
+        {$endif}
+          offscreenbitmap.Canvas.TextOut(0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)),'+'+inttohex(currentaddress-RelativeBase,8))
+
+      end
+      else
+      begin
+        {$ifdef USELAZFREETYPE}
+        if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          drawer.DrawText('-'+inttohex(RelativeBase-currentaddress,8), FTFont,0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+        else
+        {$endif}
+          offscreenbitmap.Canvas.TextOut(0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)),'-'+inttohex(RelativeBase-currentaddress,8));
+
+      end;
+    end
+    else
+    begin
+      {$ifdef USELAZFREETYPE}
+      if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+        drawer.DrawText(inttohex(currentaddress,8), FTFont,0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+      else
+      {$endif}
+        offscreenbitmap.Canvas.TextOut(0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)),inttohex(currentaddress,8));
+
+    end;
+
+    bytepos:=0;
+    for j:=0 to bytesperline-1 do
+    begin
+      if inModule(currentaddress) then
+      begin
+        offscreenbitmap.canvas.brush.color:=colors[hcsStatic].backgroundcolor;
+        offscreenbitmap.canvas.Font.Color:=colors[hcsStatic].fontcolor; //  clGreen
+      end
+      else
+      begin
+        offscreenbitmap.canvas.brush.color:=colors[hcsNormal].backgroundcolor;
+        offscreenbitmap.canvas.Font.Color:=colors[hcsNormal].fontcolor; //clWindowText;
+      end;
+
+      if fhasSelection and inrangex(currentaddress,minx(selected,selected2),maxx(selected,selected2)) then
+      begin
+        offscreenbitmap.canvas.brush.color:=colors[hcsHighlighted].backgroundcolor;
+        offscreenbitmap.canvas.Font.Color:=colors[hcsHighlighted].fontcolor;  //clred
+      end;
+
+
+
+
+      //if isEditing and ((currentAddress=selected) or ((editingtype=hrchar) and ((CharEncoding=ceUtf16) and (currentaddress=selected+1)))) then
+      if isEditing and inrangex(currentAddress, selected, selected+selectedcharsize-1) then
+      begin
+        if (editingtype=hrByte) and (currentaddress=selected) then
+        begin
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsEditing].backgroundcolor;    //clHighlight;
+          offscreenbitmap.canvas.Font.Color:=colors[hcsEditing].fontcolor; //clHighlightText;
+        end
+        else
+        begin
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsSecondaryEditing].backgroundcolor; //clYellow;
+          offscreenbitmap.canvas.Font.Color:=colors[hcsSecondaryEditing].fontcolor; //clWindowText;
+        end;
+      end;
+
+
+      {$IFNDEF STANDALONEHV}
+      if debuggerthread<>nil then
+      begin
+        //check if the current address has a breakpoint
+        bp:=debuggerthread.isBreakpoint(currentaddress);
+        if bp<>nil then
+        begin
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsBreakpoint].backgroundcolor; //clgreen
+          offscreenbitmap.canvas.Font.Color:=colors[hcsBreakpoint].fontcolor; //clblack
+        end;
+      end;
+      {$ENDIF}
+
+
+      //todo: refactor this
+
+      displaythis:=false;
+      case displayType of
+        dtByte: begin changelist.values[itemnr]:=getByte(currentAddress); displaythis:=true; end;
+        dtByteDec: begin changelist.values[itemnr]:=getByteDec(currentAddress); displaythis:=true; end;
+        dtWord: if (j mod 2)=0 then begin changelist.values[itemnr]:=getWord(currentAddress); displaythis:=true; end;
+        dtWordDec: if (j mod 2)=0 then begin changelist.values[itemnr]:=getWordDec(currentAddress); displaythis:=true; end;
+        dtDWord: if (j mod 4)=0 then begin changelist.values[itemnr]:=getDWord(currentAddress); displaythis:=true; end;
+        dtDWordDec: if (j mod 4)=0 then begin changelist.values[itemnr]:=getDWordDec(currentAddress); displaythis:=true; end;
+        dtQWord: if (j mod 8)=0 then begin changelist.values[itemnr]:=getQWord(currentAddress); displaythis:=true; end;
+        dtQWordDec: if (j mod 8)=0 then begin changelist.values[itemnr]:=getQWordDec(currentAddress); displaythis:=true; end;
+        dtSingle: if (j mod 4)=0 then begin changelist.values[itemnr]:=getsingle(currentAddress); displaythis:=true; end;
+        dtDouble: if (j mod 8)=0 then begin changelist.values[itemnr]:=getDouble(currentAddress); displaythis:=true; end;
+        dtCustom: if (j mod customtype.bytesize)=0 then begin changelist.values[itemnr]:=getCustomTypeValue(currentAddress); displaythis:=true; end;
+      end;
+
+      if fShowDiffHV<>nil then
+      begin
+        //slows it down a lot, especially fucks up the getByte function
+        compareToAddress:=fShowDiffHv.fAddress+currentAddress-fAddress;
+
+        case displayType of
+          dtByte: different:=changelist.values[itemnr]<>fShowDiffHV.getByte(compareToAddress);
+          dtByteDec: different:=changelist.values[itemnr]<>fShowDiffHV.getByteDec(compareToAddress);
+          dtWord: if (j mod 2)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getWord(compareToAddress);
+          dtWordDec: if (j mod 2)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getWordDec(compareToAddress);
+          dtDWord: if (j mod 4)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getDWord(compareToAddress);
+          dtDWordDec: if (j mod 4)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getDWordDec(compareToAddress);
+          dtQWord: if (j mod 4)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getQWord(compareToAddress);
+          dtQWordDec: if (j mod 4)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getQWordDec(compareToAddress);
+          dtSingle: if (j mod 4)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getsingle(compareToAddress);
+          dtDouble: if (j mod 8)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getDouble(compareToAddress);
+          dtCustom: if (j mod customtype.bytesize)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getCustomTypeValue(compareToAddress);
+        end;
+
+        if different then
+        begin
+          offscreenbitmap.canvas.Font.Color:=colors[hcsDifferent].fontcolor; //  clYellow;
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsDifferent].backgroundcolor; //clBlue;
+        end;
+      end;
+
+
+      if gettickcount-changelist.LastChange[itemnr]<fadetimer then
+      begin
+        offscreenbitmap.canvas.Brush.Color:=CalculateGradientColor((fadetimer-(gettickcount-changelist.LastChange[itemnr]))/(fadetimer div 100), fadeColor, offscreenbitmap.canvas.Brush.Color);
+        if offscreenbitmap.canvas.Font.Color=fadecolor then
+          offscreenbitmap.canvas.Font.Color:=colors[hcsDifferent].fontcolor;
+      end;
+
+      if displaythis then
+      begin
+        s:=changelist.values[itemnr];
+        if assigned(fOnValueRender) then
+          fOnValueRender(self, currentaddress, s);
+        {$ifdef USELAZFREETYPE}
+        if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          drawer.DrawText(s, FTFont,bytestart+bytepos*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+        else
+        {$endif}
+          offscreenbitmap.canvas.TextOut(bytestart+bytepos*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines)) , s);
+
+      end;
+
+
+      //if isEditing and ((currentAddress=selected) or ((editingtype=hrByte) and ((CharEncoding=ceUtf16) and (currentaddress=selected+1)))) then
+      if isEditing and inrangex(currentAddress, selected, selected+selectedcharsize-1) then
+      begin
+        if (editingtype=hrChar) and (currentaddress=selected) then
+        begin
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsEditing].backgroundcolor;  //clHighlight;
+          offscreenbitmap.canvas.Font.Color:=colors[hcsEditing].fontcolor; //clHighlightText;
+        end
+        else
+        begin
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsSecondaryEditing].backgroundcolor; //clYellow;
+          offscreenbitmap.canvas.Font.Color:=colors[hcsSecondaryEditing].fontcolor; //clWindowText;
+        end;
+      end;
+
+      if currentAddress=nextCharAddress then //(fCharEncoding in [ceAscii, ceUtf8]) or (j mod 2=0) then
+      begin
+        char:=getChar(currentAddress, lastcharsize);
+
+        if assigned(fOnCharacterRender) then
+          fOnCharacterRender(self, currentaddress, char);
+
+        {$ifdef USELAZFREETYPE}
+        if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          drawer.DrawText(char, FTFont,charstart+j*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+        else
+        {$endif}
+          offscreenbitmap.canvas.TextOut(charstart+j*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), char); //char
+
+
+        inc(nextCharAddress, lastcharsize);
+      end;
+
+
+      offscreenbitmap.canvas.Font.Color:=colors[hcsNormal].fontcolor; //  clWindowText;
+      offscreenbitmap.canvas.Brush.Color:=colors[hcsNormal].backgroundcolor; //clBtnFace;
+
+      if isEditing and (currentAddress=selected) then
+      begin
+        //render the carret
+        offscreenbitmap.canvas.Pen.Width:=2;
+        offscreenbitmap.canvas.Pen.Color:=cursorcolor;
+
+        if editingtype=hrByte then //draw the carret for the byte
+        begin
+          {$ifdef USELAZFREETYPE}
+          if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          begin
+            drawer.DrawVertLine(0+bytestart+bytepos*charsize+editingCursorPos*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines))+1, 2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2, colRed);
+            drawer.DrawVertLine(1+bytestart+bytepos*charsize+editingCursorPos*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines))+1, 2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2, colRed);
+          end
+          else
+          {$endif}
+            offscreenbitmap.Canvas.Line(1+bytestart+bytepos*charsize+editingCursorPos*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+1,1+bytestart+bytepos*charsize+editingCursorPos*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2)
+
+        end
+        else //draw the carret for the char
+        begin
+          {$ifdef USELAZFREETYPE}
+          if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          begin
+            drawer.DrawVertLine(0+charstart+j*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+1,2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2, colRed);
+            drawer.DrawVertLine(1+charstart+j*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+1,2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2, colRed);
+          end
+          else
+          {$endif}
+            offscreenbitmap.Canvas.Line(1+charstart+j*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+1,1+charstart+j*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2);
+
+        end;
+
+        offscreenbitmap.canvas.Pen.Width:=1;
+
+
+      end;
+
+      bytepos:=bytepos+3;
+      if DisplayType=dtByteDec then   //byte decimal is special as it has a big chance it's going to be bigegr than 99
+        inc(bytepos);
+
+      inc(currentaddress);
+      inc(itemnr);
+    end;
+  end;
+
+  for i:=0 to seperatorindex-1 do
+  begin
+    {$ifdef USELAZFREETYPE}
+    if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+    begin
+      drawer.DrawVertLine(bytestart+(seperators[i]+1)*byteSizeWithoutChar-(charsize shr 1),(textheight+fspaceBetweenLines),mbcanvas.height, colYellow);
+      drawer.DrawVertLine(charstart+(seperators[i]+1)*charsize,(textheight+fspaceBetweenLines),mbcanvas.height, colYellow);
+    end
+    else
+    {$endif}
+    begin
+      offscreenbitmap.Canvas.Pen.Color:=seperatorColor; // clYellow;
+      offscreenbitmap.Canvas.PenPos:=point(bytestart+(seperators[i]+1)*byteSizeWithoutChar-(charsize shr 1),(textheight+fspaceBetweenLines));
+      offscreenbitmap.Canvas.LineTo(bytestart+(seperators[i]+1)*byteSizeWithoutChar-(charsize shr 1),mbcanvas.height);
+
+      offscreenbitmap.Canvas.PenPos:=point(charstart+(seperators[i]+1)*charsize,(textheight+fspaceBetweenLines));
+      offscreenbitmap.Canvas.LineTo(charstart+(seperators[i]+1)*charsize,mbcanvas.height);
+    end;
+  end;
+
+{$ifdef USELAZFREETYPE}
+  if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+  begin
+    drawer.DrawHorizLine(0,textheight*2, charstart+bytesperline*charsize, colBlack);
+  end
+  else
+{$endif}
+  begin
+    offscreenbitmap.Canvas.Pen.Color:=toplinecolor; //clWindowtext;// clBlack;
+    offscreenbitmap.Canvas.PenPos:=point(0,textheight*2);
+    offscreenbitmap.Canvas.LineTo(charstart+bytesperline*charsize,textheight*2);
+  end;
+
+
+{$ifdef USELAZFREETYPE}
+  if (not UseOriginalRenderingSystem) and (IntfImage<>nil) then
+  begin
+    b:=tbitmap.create();
+    b.LoadFromIntfImage(IntfImage);
+    offscreenbitmap.Canvas.Draw(0,0,b);
+    b.free;
+  end;
+{$endif}
+
+  v_qword:=int64(getQWordValue(SelectionStart, unreadable));
+  if not unreadable then
+    s:=format(': byte: %d word: %d integer: %d int64: %d float:%f double: %f',[integer(v_byte), integer(v_word), v_int, v_qword,v_float, v_double])
+  else
+    s:='';
+
+
+  if selectionstart=0 then statusbar.panels[0].Text:='' else
+  begin
+    if selected<>selected2 then
+      statusbar.panels[0].Text:=format('%.8x - %.8x (%d '+rsBytes+') %s',[SelectionStart, SelectionStop, SelectionStop-SelectionStart+1, s])
+    else
+      statusbar.panels[0].Text:=format('%.8x %s',[SelectionStart, s])
+  end;
+
+  lastrendertime:=gettickcount64-starttime;
+end;
+
+procedure THexView.setAddress(a: ptrUint);
+begin
+  fAddress:=a;
+  if changelist<>nil then
+    changelist.Clear;
+
+  if fShowDiffHv<>nil then
+  begin
+    LoadMemoryRegion;
+    fShowDiffHv.LoadMemoryRegion;
+
+    if fLockedTo=nil then
+      fShowDiffHv.update;
+  end;
+
+  if fLockedTo<>nil then
+  begin
+    //first update the other
+    fLockedTo.fAddress:=fLockedTo.fLockedToBaseAddress+(a-fLockedToBaseAddress);
+
+    if fLockedTo.changelist<>nil then
+      fLockedTo.changelist.clear;
+
+    flockedTo.update;
+    //and now for myself
+  end;
+
+  //update;
+end;
+
+procedure THexView.hexviewResize(sender: TObject);
+var oldsizex,oldsizey: integer;
+    seperatorcount: integer;
+begin
+  if UseRelativeBase then
+  begin
+    addresswidth:=offscreenbitmap.Canvas.TextWidth('+'+inttohex(fAddress,8));
+  end
+  else
+  begin
+    {$ifdef cpu64}
+
+    if fAddress<ptrUint($100000000) then
+      addresswidth:=addresswidthdefault
+    else
+    begin
+      addresswidth:=offscreenbitmap.Canvas.TextWidth(inttohex(fAddress,8));
+      addresswidth:=max(offscreenbitmap.Canvas.TextWidth(inttohex(fAddress,8)), offscreenbitmap.Canvas.TextWidth(inttohex(fAddress+totallines*bytesPerLine,8)));
+    end;
+    {$else}
+    addresswidth:=addresswidthdefault;
+    {$endif}
+  end;
+
+  oldsizex:=bytesperline;
+  oldsizey:=totallines;
+
+  bytestart:=addresswidth+8;
+
+  usablewidth:=mbCanvas.ClientWidth-addresswidth-8;
+
+  if flockedRowSize>0 then
+    bytesPerLine:=flockedRowSize
+  else
+    bytesPerLine:=(usablewidth div bytesize) and $fffffff8;
+
+  if bytesperline<=0 then
+    bytesperline:=8;
+
+  charstart:=bytestart+bytesperline*byteSizeWithoutChar;
+
+
+  totallines:=1+(mbCanvas.clientHeight-(2+textheight*2)) div (textheight+fspaceBetweenLines);  //-(textheight*2) for the header
+  if totallines<=0 then
+    totallines:=1;
+
+
+  if (oldsizex<>bytesperline) or (oldsizey<>totallines) then
+    update;
+end;
+
+procedure THexView.update;
+var oldAddressWidth: integer;
+{$ifdef cpu64}
+defaultrange: ptrUint;
+{$endif}
+begin
+  //inherited update;
+
+  if offscreenbitmap<>nil then
+  begin
+    if offscreenbitmap.Width<mbcanvas.width then
+      offscreenbitmap.Width:=mbcanvas.width;
+
+    if offscreenbitmap.Height<mbCanvas.width then
+      offscreenbitmap.Height:=mbcanvas.Height;
+
+    offscreenbitmap.Canvas.Brush.Color:=colors[hcsNormal].backgroundcolor;
+    offscreenbitmap.Canvas.font.color:=colors[hcsNormal].fontcolor;
+    offscreenbitmap.Canvas.FillRect(mbcanvas.ClientRect);
+
+    oldAddressWidth:=addresswidth;
+    {$ifdef cpu64}
+    defaultrange:=UINT_PTR($100000000);
+    if fAddress<defaultrange then
+      addresswidth:=addresswidthdefault
+    else
+    begin
+      addresswidth:=offscreenbitmap.Canvas.TextWidth(inttohex(fAddress,8));
+      addresswidth:=max(offscreenbitmap.Canvas.TextWidth(inttohex(fAddress,8)), offscreenbitmap.Canvas.TextWidth(inttohex(fAddress+totallines*bytesPerLine,8)));
+    end;
+    {$else}
+    addresswidth:=addresswidthdefault;
+    {$endif}
+
+    if oldAddressWidth<>addresswidth then
+      hexviewResize(self);
+
+    LoadMemoryRegion;
+    updateMemoryInfo;
+    render;
+
+    mbcanvas.Repaint;
+    lastupdate:=gettickcount;
+  end;
+
+  if (lastaddress<>faddress) and assigned(fonAddressChange) then
+    fonAddressChange(self, faddress);
+
+  lastaddress:=fAddress;
+
+  if ((lastselection1<>selected) or (lastselection2<>selected2)) and assigned(fOnByteSelect) then
+    fOnByteSelect(self, selected, selected2);
+
+  lastselection1:=selected;
+  lastselection2:=selected2;
+end;
+
+procedure THexView.OnLostFocus(sender: TObject);
+begin
+  self.SetFocus;
+end;
+
+procedure THexView.AddToBackList(address: pointer);
+begin
+  backlist.Push(address);
+end;
+
+function THexView.hasBackList: boolean;
+begin
+  result:=backlist.Count>0;
+end;
+
+procedure THexView.Back;
+begin
+  if (backlist.Count>0) then //not editing and something in the backlist
+    address:=qword(backlist.Pop);
+end;
+
+function THexView.CanFollow: boolean;
+var start,stop: ptruint;
+begin
+  result:=false;
+  if hasSelection then
+  begin
+    GetSelectionRange(start, stop);
+    result:=(stop-start)+DisplayTypeByteSize(fdisplaytype)=processhandler.pointersize;
+  end;
+end;
+
+procedure THexView.Follow;
+var
+  gotoaddress: qword;
+  x: ptruint;
+{$IFNDEF STANDALONEHV}
+  mb: TMemoryBrowser;
+{$ENDIF}
+  psize: integer;
+begin
+  if canfollow then
+  begin
+    //go to this selected address
+    gotoaddress:=0;
+
+    psize:=1+getSelectionStart-getSelectionStop;
+    if psize<4 then
+      psize:=processhandler.pointersize;
+
+    if psize>sizeof(gotoaddress) then
+      psize:=sizeof(gotoaddress);
+
+
+    if ReadProcessMemory(processhandle, pointer(getSelectionStart), @gotoaddress, psize,x) then
+    begin
+      //save the current address in the history
+      {$IFNDEF STANDALONEHV}
+      if ssshift in GetKeyShiftState then
+      begin
+        //spawn a new memoryview window and set the address to there
+        memorybrowser.Newwindow1.Click;
+        mb:=TMemoryBrowser(MemoryBrowsers[memorybrowsers.count-1]);
+        mb.hexview.Address:=gotoaddress;
+        mb.show;
+      end
+      else
+      {$ENDIF}
+      begin
+        backlist.push(pointer(address));
+
+        //and go to this new address
+        address:=gotoaddress;
+        fhasSelection:=false;
+        isEditing:=false;
+      end;
+    end;
+  end;
+
+end;
+
+procedure THexView.mbPaint(sender: TObject);
+var cr: Trect;
+begin
+  cr:=mbcanvas.Canvas.ClipRect;
+  mbcanvas.Canvas.CopyRect(cr,offscreenbitmap.Canvas,cr);
+end;
+
+
+procedure THexview.setHexFont(f: TFont);
+begin
+  fHexFont.Assign(f);
+
+  offscreenBitmap.Canvas.Font.Assign(fHexFont);
+  mbCanvas.Font.Assign(fHexFont);
+
+  textheight:=offscreenbitmap.Canvas.TextHeight('X?');
+  addresswidthdefault:=offscreenbitmap.Canvas.TextWidth('XXXXXXXX');
+  {$ifdef USELAZFREETYPE}
+  if (FTFont<>nil) then
+  begin
+    charsize:=ceil(FTFont.TextWidth('X'));
+    byteSize:=ceil(FTFont.TextWidth('XX X'));
+    byteSizeWithoutChar:=ceil(FTFont.TextWidth('XX '));
+  end
+  else
+  {$endif}
+  begin
+    charsize:=offscreenbitmap.Canvas.TextWidth('X');
+    byteSize:=offscreenbitmap.Canvas.TextWidth('XX X'); //byte space and the character it represents
+    byteSizeWithoutChar:=offscreenbitmap.Canvas.TextWidth('XX ');
+  end;
+
+  hexviewResize(self);
+  update;
+end;
+
+procedure THexview.setCR3(pa: QWORD);
+begin
+  fcr3:=pa;
+end;
+
+function THexview.ReadProcessMemory(hProcess: THandle; lpBaseAddress, lpBuffer: Pointer; nSize: size_t; var lpNumberOfBytesRead: PTRUINT): BOOL;
+begin
+
+  if fcr3=0 then
+    result:=newkernelhandler.ReadProcessMemory(hProcess, lpBaseAddress, lpBuffer, nsize, lpNumberOfBytesRead)
+  {$ifdef windows}
+  else
+    result:=ReadProcessMemoryCR3(fcr3,lpBaseAddress, lpBuffer, nsize, lpNumberOfBytesRead)
+  {$endif};
+end;
+
+function THexview.WriteProcessMemory(hProcess: THandle; const lpBaseAddress: Pointer; lpBuffer: Pointer; nSize: DWORD; var lpNumberOfBytesWritten: PTRUINT): BOOL;
+begin
+  if fcr3=0 then
+    result:=newkernelhandler.WriteProcessMemory(hProcess, lpBaseAddress, lpBuffer, nSize, lpNumberOfBytesWritten)
+  {$ifdef windows}
+  else
+    result:=WriteProcessMemoryCR3(fcr3, lpBaseAddress, lpBuffer, nsize, lpNumberOfBytesWritten)
+  {$endif};
+end;
+
+
+function THexview.VirtualQueryEx(hProcess: THandle; lpAddress: Pointer; var lpBuffer: TMemoryBasicInformation; dwLength: DWORD): DWORD;
+begin
+  if fcr3=0 then
+    result:=newkernelhandler.VirtualQueryEx(hProcess, lpAddress, lpBuffer, dwLength)
+  {$ifdef windows}
+  else
+  begin
+    if GetPageInfoCR3(fcr3,ptruint(lpAddress), lpBuffer) then
+      result:=dwlength
+    else
+      result:=0;
+  end
+  {$endif};
+end;
+
+function THexview.getRegionBase(address: ptruint): ptruint;
+var
+  mbi: TMemoryBasicInformation;
+  currentstart: ptruint;
+begin
+  result:=0;
+  if VirtualQueryEx(processhandle, pointer(address), mbi, sizeof(mbi))=sizeof(mbi) then
+  begin
+    currentstart:=ptruint(mbi.AllocationBase);
+    VirtualQueryEx(processhandle, pointer(currentstart), mbi, sizeof(mbi)) ;
+
+    while VirtualQueryEx(processhandle, pointer(mbi.BaseAddress+mbi.RegionSize), mbi, sizeof(mbi))=sizeof(mbi) do
+    begin
+      if ptruint(mbi.BaseAddress)<currentstart then exit(0); //overflow...
+      if ptruint(mbi.BaseAddress)>address then
+        exit(currentstart);
+
+      currentstart:=ptruint(mbi.BaseAddress);
+    end;
+
+  end;
+end;
+
+
+destructor THexview.destroy;
+begin
+  unlock; //always destroy links
+  EndDifferenceView;
+
+  if changelist<>nil then
+    freeandnil(changelist);
+
+  if verticalscrollbar<>nil then
+    freeandnil(verticalscrollbar);
+
+  if mbCanvas<>nil then
+    freeandnil(mbCanvas);
+
+  if offscreenbitmap<>nil then
+    freeandnil(offscreenbitmap);
+
+  if MemoryMap<>nil then
+    freeandnil(memorymap);
+
+
+  inherited destroy;
+end;
+
+
+
+constructor THexView.create(AOwner: TComponent);
+var sp: TStatusPanel;
+  p: TStatusPanel;
+begin
+  inherited create(AOwner);
+
+  {$ifdef USELAZFREETYPE}
+  if loadCEFreeTypeFonts then
+  begin
+    FTFont:=TFreeTypeFont.Create;
+    FTFont.Name:='Courier New';
+    //FTFont.Hinted:=false; //only for bold
+    //FTFont.SizeInPoints:=12;
+    //FTFont.Style:=[ftsBold];
+
+    IntfImage:=TLazIntfImage.Create(0,0, [riqfRGB]);
+    drawer:=TIntfFreeTypeDrawer.Create(IntfImage);
+  end;
+  {$endif}
+
+  fadetimer:=1000;
+  backlist:=TStack.create;
+
+  DoubleBuffered:=true; // http://cheatengine.org/mantis/view.php?id=280 , no effect for me, but should help those with no theme
+
+  MemoryMap:=TMap.create(ituPtrSize, sizeof(TPageinfo));
+
+  changelist:=TChangelist.create;
+
+  bytesPerSeperator:=8;
+
+  width:=200;
+  height:=200;
+
+  verticalscrollbar:=TScrollBar.Create(self);
+  with verticalscrollbar do
+  begin
+    align:=alright;
+    kind:=sbVertical;
+    pagesize:=2;
+    position:=50;
+
+    parent:=self;
+    OnEnter:=OnLostFocus;
+   // OnChange:=scrollbarChange;
+   // OnKeyDown:=scrollbarKeyDown;
+    OnScroll:=scrollBarScroll;
+  end;
+
+  fHexFont:=tfont.create;
+  fHexFont.Charset:=DEFAULT_CHARSET;
+  fHexFont.Color:=clwindowText;
+  {$IFNDEF STANDALONEHV}
+  fHexFont.Height:=GetFontData(MainForm.font.handle).Height;
+  {$ENDIF}
+  if fHexFont.Height>-13 then
+    fHexFont.Height:=-13;
+
+  fHexFont.Name:='Courier New';
+  fHexFont.Style:=[];
+
+  statusbar:=TStatusBar.Create(self);
+  statusbar.ParentFont:=true;
+  statusbar.AutoSize:=true; //false;
+  statusbar.Name:='statusbar';
+  statusbar.SimplePanel:=false;
+  statusbar.align:=alBottom;
+  statusbar.parent:=self;
+  p:=statusbar.Panels.Add;
+  p.Text:='Selection: <none>';
+  p.Width:=clientwidth+9000;
+
+  statusbar.font.color:=clWindowtext;
+  //statusbar.simpletext:='Selection: <none>';
+
+
+
+
+
+  mbCanvas:=TPaintbox.Create(self);
+  with mbCanvas do
+  begin
+    align:=alClient;
+    ParentFont:=False;
+    Font.Assign(fHexFont);
+    parent:=self;
+    OnPaint:=MbPaint;
+    OnMouseDown:=mbCanvasMouseDown;
+    OnMouseMove:=mbCanvasMouseMove;
+    OnMouseUp:=mbCanvasMouseUp;
+    OnMouseWheel:=mousescroll;
+    OnDblClick:=mbCanvasDoubleClick;
+  end;
+
+  self.OnResize:=hexviewResize;
+
+  offscreenbitmap:=TBitmap.create;
+  offscreenbitmap.PixelFormat:=pf32bit;
+  offscreenbitmap.canvas.font.Assign(fHexFont);
+
+
+  textheight:=offscreenbitmap.Canvas.TextHeight('X?');
+  addresswidthdefault:=offscreenbitmap.Canvas.TextWidth('XXXXXXXX');
+
+  {$ifdef USELAZFREETYPE}
+  if FTFont<>nil then
+  begin
+    charsize:=ceil(FTFont.TextWidth('X'));
+    byteSize:=ceil(FTFont.TextWidth('XX X'));
+    byteSizeWithoutChar:=ceil(FTFont.TextWidth('XX '));
+  end
+  else
+  {$endif}
+  begin
+    charsize:=offscreenbitmap.Canvas.TextWidth('X');
+    byteSize:=offscreenbitmap.Canvas.TextWidth('XX X'); //byte space and the character it represents
+    byteSizeWithoutChar:=offscreenbitmap.Canvas.TextWidth('XX ');
+  end;
+
+
+  colors[hcsNormal].backgroundcolor:=clBtnFace;
+  colors[hcsNormal].fontcolor:=clWindowtext;
+
+  colors[hcsStatic].backgroundcolor:=clBtnFace;
+  colors[hcsStatic].fontcolor:=clGreen;
+
+  colors[hcsHighlighted].backgroundcolor:=clBtnFace;
+  colors[hcsHighlighted].fontcolor:=clRed;
+
+  colors[hcsEditing].backgroundcolor:=clHighlight;
+  colors[hcsEditing].fontcolor:=clHighlighttext;
+
+  colors[hcsSecondaryEditing].backgroundcolor:=clYellow;
+  colors[hcsSecondaryEditing].fontcolor:=clWindowtext;
+
+  colors[hcsBreakpoint].backgroundcolor:=clGreen;
+  colors[hcsBreakpoint].fontcolor:=clBlack;
+
+  colors[hcsDifferent].backgroundcolor:=clBlue;
+  colors[hcsDifferent].fontcolor:=clYellow;
+
+  seperatorColor:=clYellow;
+  cursorColor:=clRed;
+  toplinecolor:=clWindowtext;
+  fadeColor:=clRed;
+
+  update;
+end;
+
+end.
+
+) then Delete(S,1,1);
+  if (S='') or (not TryStrToQWord('
+begin
+  MemoryMap.clear; //erase the old data, memory access will fill it when needed
+end;
+
+
+function THexView.GetPageInfo(a: ptruint): PPageInfo;
+var
+    p: TPageInfo;
+    x: ptrUint;
+begin
+  a:=a and (not $fff);
+  result:=memorymap.GetDataPtr(a);
+  if result=nil then
+  begin
+    //get memory page info
+    p.baseaddress:=a;
+    x:=0;
+    p.readable:=readprocessmemory(processhandle, pointer(a), @p.data[0], 4096,x);
+    if p.readable then
+{$IFDEF STANDALONEHV}
+      p.inModule:=(a and (1 shl 12))>0
+{$else}
+      p.inModule:=((fcr3=0) and symhandler.inModule(a))
+{$ENDIF}
+    else
+      p.inModule:=false;
+
+{$ifdef asserthexviewisthreadsafe}
+    if mainthreadid<>getcurrentthreadid then raise exception.create('Do not touch the hexview from other threads');
+{$endif}
+    if memorymap.HasId(a)=false then
+      memorymap.Add(a, p);
+
+    result:=memorymap.GetDataPtr(a);
+  end;
+end;
+
+function THexView.inModule(a: ptrUint): boolean;
+var
+    pi: PPageInfo;
+begin
+  pi:=GetPageInfo(a);
+  result:=pi.readable and pi.inModule;
+end;
+
+procedure THexView.setByte(a: ptrUint;value: byte);
+var br: ptrUint;
+begin
+  WriteProcessMemory(processhandle, pointer(a),@value,1,br);
+end;
+
+function THexView.getByte(a: ptrUint; var unreadable: boolean): byte; overload;
+var
+  pi: PPageinfo;
+  offset: word;
+begin
+  pi:=getPageInfo(a);
+
+  offset:=a-pi.baseaddress;
+
+  unreadable:=not pi.readable;
+  if pi.readable then
+    result:=pi.data[offset]
+  else
+    result:=0;
+end;
+
+function THexView.getByte(a: ptrUint): string; overload;
+var err: boolean;
+    b: byte;
+begin
+  b:=getbyte(a,err);
+  if err then
+    result:='??'
+  else
+    result:=inttohex(b,2);
+
+end;
+
+function THexView.getWord(a: ptrUint): string;
+var
+  w: word;
+  pw: pbytearray;
+  err,err2: boolean;
+begin
+  pw:=@w;
+  pw[0]:=getbyte(a,err);
+  pw[1]:=getbyte(a+1,err2);
+
+  if err or err2 then
+    result:='????'
+  else
+    result:=inttohex(w,4);
+end;
+
+function THexView.getQWordValue(a: ptruint; out unreadable: boolean): qword;
+var
+  qw: qword;
+  pqw: pbytearray;
+  err,err2,err3,err4, err5, err6, err7, err8: boolean;
+begin
+  pqw:=@qw;
+  pqw[0]:=getbyte(a,err);
+  pqw[1]:=getbyte(a+1,err2);
+  pqw[2]:=getbyte(a+2,err3);
+  pqw[3]:=getbyte(a+3,err4);
+  pqw[4]:=getbyte(a+4,err5);
+  pqw[5]:=getbyte(a+5,err6);
+  pqw[6]:=getbyte(a+6,err7);
+  pqw[7]:=getbyte(a+7,err8);
+
+  unreadable:=err or err2 or err3 or err4 or err5 or err6 or err7 or err8;
+  result:=qw;
+end;
+
+function THexView.getQWord(a: ptrUint): string;
+var
+  qw: qword;
+  err: boolean;
+begin
+  qw:=getqwordValue(a,err);
+  if err then
+    result:='????????????????'
+  else
+    result:=inttohex(qw,16);
+end;
+
+
+function THexView.getDWord(a: ptrUint): string;
+var
+  dw: dword;
+  pdw: pbytearray;
+  err,err2,err3,err4: boolean;
+begin
+  pdw:=@dw;
+  pdw[0]:=getbyte(a,err);
+  pdw[1]:=getbyte(a+1,err2);
+  pdw[2]:=getbyte(a+2,err3);
+  pdw[3]:=getbyte(a+3,err4);
+
+  if err or err2 or err3 or err4 then
+    result:='????????'
+  else
+    result:=inttohex(dw,8);
+end;
+
+function THexView.getByteDec(a: ptrUint; full: boolean=false): string;
+var
+  b: byte;
+  pb: pbytearray;
+  err: boolean;
+begin
+  b:=getbyte(a,err);
+
+  if err then
+    result:='???'
+  else
+    result:=inttostr(b);
+
+  if (not full) and (length(result)>5) then
+    result:=copy(result,1,2)+'...';
+end;
+
+function THexView.getWordDec(a: ptrUint; full: boolean=false): string;
+var
+  w: word;
+  pw: pbytearray;
+  err,err2: boolean;
+begin
+  pw:=@w;
+  pw[0]:=getbyte(a,err);
+  pw[1]:=getbyte(a+1,err2);
+
+  if err or err2 then
+    result:='???'
+  else
+    result:=inttostr(w);
+
+  if (not full) and (length(result)>7) then
+    result:=copy(result,1,4)+'...';
+end;
+
+function THexView.getDWordDec(a: ptrUint; full: boolean=false): string;
+var
+  dw: dword;
+  pdw: pbytearray;
+  err,err2,err3,err4: boolean;
+begin
+  pdw:=@dw;
+  pdw[0]:=getbyte(a,err);
+  pdw[1]:=getbyte(a+1,err2);
+  pdw[2]:=getbyte(a+2,err3);
+  pdw[3]:=getbyte(a+3,err4);
+
+  if err or err2 or err3 or err4 then
+    result:='???'
+  else
+    result:=inttostr(dw);
+
+  if (not full) and (length(result)>11) then
+    result:=copy(result,1,8)+'...';
+end;
+
+function THexView.getQWordDec(a: ptrUint; full: boolean=false): string;
+var
+  qw: qword;
+  pqw: pbytearray;
+  err,err2,err3,err4,err5,err6,err7,err8: boolean;
+begin
+  pqw:=@qw;
+  pqw[0]:=getbyte(a,err);
+  pqw[1]:=getbyte(a+1,err2);
+  pqw[2]:=getbyte(a+2,err3);
+  pqw[3]:=getbyte(a+3,err4);
+  pqw[4]:=getbyte(a+4,err5);
+  pqw[5]:=getbyte(a+5,err6);
+  pqw[6]:=getbyte(a+6,err7);
+  pqw[7]:=getbyte(a+7,err8);
+
+  if err or err2 or err3 or err4 or err5 or err6 or err7 or err8 then
+    result:='???'
+  else
+    result:=inttostr(qw);
+
+  if (not full) and (length(result)>20) then
+    result:=copy(result,1,18)+'...';
+end;
+
+function THexView.getSingle(a: ptrUint; full: boolean=false): string;
+var
+  s: single;
+  ps: pbytearray;
+  err,err2,err3,err4: boolean;
+begin
+  ps:=@s;
+  ps[0]:=getbyte(a,err);
+  ps[1]:=getbyte(a+1,err2);
+  ps[2]:=getbyte(a+2,err3);
+  ps[3]:=getbyte(a+3,err4);
+
+  if err or err2 or err3 or err4 then
+    result:='???'
+  else
+    result:=format('%f',[s]);
+
+
+  if (not full) and (length(result)>11) then
+    result:=copy(result,1,8)+'...';
+end;
+
+function THexView.getDouble(a: ptrUint; full: boolean=false): string;
+var
+  d: double;
+  pd: pbytearray;
+  err,err2,err3,err4,err5,err6,err7,err8: boolean;
+begin
+  pd:=@d;
+  pd[0]:=getbyte(a,err);
+  pd[1]:=getbyte(a+1,err2);
+  pd[2]:=getbyte(a+2,err3);
+  pd[3]:=getbyte(a+3,err4);
+  pd[4]:=getbyte(a+4,err5);
+  pd[5]:=getbyte(a+5,err6);
+  pd[6]:=getbyte(a+6,err7);
+  pd[7]:=getbyte(a+7,err8);
+
+
+  if err or err2 or err3 or err4 or err5 or err6 or err7 or err8 then
+    result:='???'
+  else
+    result:=format('%f',[d]);
+
+  if (not full) and (length(result)>20) then
+    result:=copy(result,1,18)+'...';
+end;
+
+function THexView.getCustomTypeValue(a: ptruint; full: boolean=false): string;
+var
+  bytes: array of byte;
+  i: integer;
+  err: boolean;
+  f: single;
+begin
+  setlength(bytes, customtype.bytesize);
+  for i:=0 to customtype.bytesize-1 do
+  begin
+    bytes[i]:=getbyte(a+i, err);
+    if err then
+      exit('???');
+  end;
+
+  if customtype.scriptUsesString then
+  begin
+    result:=customtype.ConvertDataToString(@bytes[0],a);
+  end
+  else
+  if CustomType.scriptUsesFloat then
+  begin
+    f:=CustomType.ConvertDataToFloat(@bytes[0],a);
+    result:=format('%f',[f]);
+  end
+  else
+  begin
+    i:=customtype.ConvertDataToInteger(@bytes[0],a);
+    result:=format('%d',[i]);
+  end;
+
+  if (not full) and (length(result)>customtype.bytesize*2+customtype.bytesize-1) then
+    result:=copy(result,1,customtype.bytesize*2+customtype.bytesize-4)+'...';
+
+end;
+
+function THexView.getChar(a: ptrUint; out charlength: integer): string;
+var err: boolean;
+    w: word;
+    b,b2: byte;
+    dw: dword;
+
+    wc: widechar;
+
+    ws: WideString;
+
+    c: TUTF8Char;
+    i,l: integer;
+
+begin
+
+  charlength:=1;
+  b:=getbyte(a,err);
+  if err then
+  begin
+    result:='?';
+    exit;
+  end;
+
+  if fCharEncoding=ceAscii then
+  begin
+    if b in [0..31] then
+      result:='.'
+    else
+      result:=chr(b);
+  end
+  else
+  if fCharEncoding=ceCodepage then
+  begin
+    result:=chr(b);
+  end
+  else
+  if fCharEncoding=ceutf8 then
+  begin
+    dw:=getDwordValue(a, err);
+
+    if err then exit('?');
+
+    l:=UTF8CharacterLength(pchar(@dw));
+    if l=0 then l:=1;
+    charlength:=l;
+
+    setlength(result,l);
+    CopyMemory(@result[1], @dw, l);
+
+  end
+  else
+  if fCharEncoding=ceUtf16 then
+  begin
+    dw:=getDwordValue(a, err);
+
+    if err then exit('?');
+
+    l:=UTF16CharacterLength(pwidechar(@dw));
+    if l=0 then l:=1;
+    charlength:=l*sizeof(widechar);
+
+    if l>1 then
+    asm
+      nop;
+    end;
+    setlength(ws, l);
+    copymemory(@ws[1], @dw,l*sizeof(widechar));
+
+    result:=ws;
+    {
+    b2:=getByte(a+1,err);
+    if err then
+      result:='?'
+    else
+    begin
+      w:=(b2 shl 8)+b;
+      wc:=widechar(w);
+
+      result:=wc;
+    end; }
+  end;
+end;
+
+function THexView.getDwordValue(a: ptruint; out unreadable: boolean): dword;
+var
+  pdw: PByteArray;
+begin
+  pdw:=@result;
+  pdw[0]:=getbyte(a,unreadable);
+  if not unreadable then
+    pdw[1]:=getbyte(a+1,unreadable);
+
+  if not unreadable then
+    pdw[2]:=getbyte(a+2,unreadable);
+
+  if not unreadable then
+    pdw[3]:=getbyte(a+3,unreadable);
+end;
+
+function THexView.getUTF8CharByteLength(a: ptruint): integer;
+var
+  dw: dword;
+
+  err: boolean;
+begin
+  dw:=getDwordValue(a, err);
+  if not err then
+    result:=max(1,UTF8CharacterLength(pchar(@dw)))
+  else
+    result:=1;
+end;
+
+function THexView.getUTF16CharByteLength(a: ptruint): integer;
+var
+  dw: dword;
+
+  err: boolean;
+begin
+  dw:=getDwordValue(a, err);
+  if not err then
+    result:=max(2,UTF16CharacterLength(pwidechar(@dw))*sizeof(widechar))
+  else
+    result:=2;
+end;
+
+
+procedure THexView.render;
+var
+  currentaddress: ptrUint;
+
+  i,j: integer;
+  x: word;
+  cheader: string; //header for the char part
+  bheader: string; //header for the byte part
+  bytepos: integer;
+  initialoffset: byte;
+  seperators: array of integer;
+  seperatorindex: integer;
+
+  itemnr: integer;
+  displaythis: boolean;
+
+  seperatorshift: integer;
+  seperatormask: integer;
+  bps: integer;
+
+  compareToAddress: ptruint;
+  different: boolean;
+
+{$IFNDEF STANDALONEHV}
+  bp: PBreakpoint;
+{$ENDIF}
+
+
+  char: string;
+  nextCharAddress: ptruint;
+  lastcharsize: integer;
+
+  selectedcharsize: integer;
+
+  unreadable: boolean;
+  s: string;
+  v_qword: int64;
+  v_double: double absolute v_qword;
+  v_byte: shortint absolute v_qword;
+  v_word: smallint absolute v_qword;
+  v_int: integer absolute v_qword;
+  v_float: single absolute v_qword;
+
+  displayOffset: ptruint;
+
+  starttime: qword;
+  b: tbitmap;
+
+  w,h: integer;
+  fontcolor: tcolor;
+
+begin
+  starttime:=gettickcount64;
+  displayOffset:=0;
+  if bytesperline<=0 then exit;
+  if Parent=nil then exit;
+
+  if displayType=dtByte then
+  begin
+    bps:=fbytesPerSeperator;
+    if (bps<>0) and ((bytesperline mod bps)>0) then
+      bps:=0;
+  end
+  else
+    bps:=0;
+
+
+  case bps of
+    8: seperatorshift:=3;
+    4: seperatorshift:=2;
+    2: seperatorshift:=1;
+    else seperatorshift:=0;
+  end;
+  seperatormask:=bps-1;
+
+  {$ifdef USELAZFREETYPE}
+  if (not UseOriginalRenderingSystem) and (IntfImage<>nil) then
+  begin
+    w:=offscreenBitmap.Width;
+    h:=offscreenBitmap.Height;
+    if (IntfImage.Width<>w) or (IntfImage.Height<>h) then
+      IntfImage.SetSize(w, h);
+
+    drawer.FillPixels(TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.brush.Color)));
+  end;
+  {$endif}
+
+
+
+  setlength(seperators, bytesperline shr seperatorshift);
+  seperatorindex:=0;
+
+  currentaddress:=fAddress;
+  nextCharAddress:=currentaddress;
+
+
+
+
+  if not useRelativeBase then
+  begin
+{$ifdef USELAZFREETYPE}
+    if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+      drawer.DrawText(memoryInfo, FTFont,0,0, TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+    else
+{$endif}
+    offscreenbitmap.Canvas.TextOut(0,0,memoryInfo)
+  end
+  else
+  begin
+{$ifdef USELAZFREETYPE}
+    if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+      drawer.DrawText(' '+inttohex(RelativeBase,8)+' : '+memoryInfo, FTFont,0,0, TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+    else
+{$endif}
+    offscreenbitmap.Canvas.TextOut(0,0,' '+inttohex(RelativeBase,8)+' : '+memoryInfo);
+  end;
+
+{$ifdef USELAZFREETYPE}
+  if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+    drawer.DrawText(rsAddress, FTFont,0,textheight, TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+  else
+{$endif}
+    offscreenbitmap.Canvas.TextOut(0, textheight, rsAddress);
+
+
+
+  bheader:='';
+  cheader:='';
+
+  //(re)initialize the changelist (only has affect if the size is different)
+  changelist.Initialize(currentAddress, totallines*bytesperline);
+  different:=false;
+
+
+  //create header
+  initialoffset:=currentaddress and $f;
+
+
+  if not UseRelativeBase then
+  begin
+    if usedRelativeBase then
+    begin
+      if fAddress<ptrUint($100000000) then
+        addresswidth:=addresswidthdefault
+      else
+        addresswidth:=offscreenbitmap.Canvas.TextWidth(inttohex(fAddress,8));
+
+      usedRelativeBase:=false; //only need to do this once (saves a small amount of cpu, actually neglible, but still...)
+    end;
+  end
+  else
+  begin
+    if not usedRelativeBase then
+    begin
+      addresswidth:=offscreenbitmap.Canvas.TextWidth('+'+inttohex(fAddress,8));
+      usedRelativeBase:=true;
+    end;
+
+    //displayOffset:=faddress-(fAddress+RelativeBase);
+    displayOffset:=RelativeBase;
+  end;
+
+  bytestart:=addresswidth+8;
+
+  charstart:=bytestart+bytesperline*byteSizeWithoutChar;
+
+  case displayType of //check if unaligned, and if so, add some extra space
+    dtWord, dtWordDec: if (bytesperline mod 2)>0 then inc(charstart, byteSizeWithoutChar*(bytesperline mod 2));
+    dtDWord, dtDwordDec, dtSingle: if (bytesperline mod 4)>0 then inc(charstart, byteSizeWithoutChar*(bytesperline mod 4));
+    dtQword, dtQwordDec, dtDouble: if (bytesperline mod 8)>0 then inc(charstart, byteSizeWithoutChar*(bytesperline mod 8));
+    dtCustom: if (bytesperline mod fcustomtype.bytesize)>0 then inc(charstart, byteSizeWithoutChar*(bytesperline mod fcustomtype.bytesize));
+  end;
+
+  for i:=0 to bytesperline-1 do
+  begin
+    case displayType of
+      dtByte: bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+' ';
+      dtByteDec: bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+'  ';
+      dtWord, dtWordDec: if (i mod 2)=0 then bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+' ' else bheader:=bHeader+'   ';
+      dtDWord, dtDwordDec, dtSingle: if (i mod 4)=0 then bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+' ' else bheader:=bHeader+'   ';
+      dtQword, dtQwordDec, dtDouble: if (i mod 8)=0 then bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+' ' else bheader:=bHeader+'   ';
+      dtCustom: if (i mod fcustomtype.bytesize)=0 then bheader:=bHeader+inttohex(((currentaddress+i-displayOffset) and $ff),2)+' ' else bheader:=bHeader+'   ';
+    end;
+
+    cheader:=cheader+inttohex((initialoffset+i) and $f,1);
+
+    if (((initialoffset+i) and seperatormask)=seperatormask) and (i<>bytesperline-1) then
+    begin
+      seperators[seperatorindex]:=i;
+      inc(seperatorindex);
+    end;
+  end;
+
+//  bheader:='bpl='+inttostr(bytesperline)+' bytesize='+inttostr(bytesize)+' width='+inttostr(mbcanvas.width);
+{$ifdef USELAZFREETYPE}
+  if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+  begin
+    drawer.DrawText(bheader, FTFont,bytestart,textheight, TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop]);
+    drawer.DrawText(cheader, FTFont,charstart,textheight, TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop]);
+  end
+  else
+{$endif}
+  begin
+    offscreenbitmap.Canvas.TextOut(bytestart,textheight, bheader);
+    offscreenbitmap.Canvas.TextOut(charstart,textheight, cheader);
+  end;
+
+
+
+  itemnr:=0;
+  selectedcharsize:=1;
+
+  if isEditing then
+  begin
+
+    case CharEncoding of
+      ceAscii: selectedcharsize:=1;
+      ceCodePage: selectedcharsize:=1;
+      ceUtf8: selectedcharsize:=getUTF8CharByteLength(selected);
+      ceUtf16: selectedcharsize:=getUTF16CharByteLength(selected);
+    end;
+
+  end;
+
+  for i:=0 to totallines-1 do
+  begin
+
+    if UseRelativeBase then
+    begin
+      if currentaddress>=RelativeBase then
+      begin
+        {$ifdef USELAZFREETYPE}
+        if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          drawer.DrawText('+'+inttohex(currentaddress-RelativeBase,8), FTFont,0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+        else
+        {$endif}
+          offscreenbitmap.Canvas.TextOut(0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)),'+'+inttohex(currentaddress-RelativeBase,8))
+
+      end
+      else
+      begin
+        {$ifdef USELAZFREETYPE}
+        if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          drawer.DrawText('-'+inttohex(RelativeBase-currentaddress,8), FTFont,0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+        else
+        {$endif}
+          offscreenbitmap.Canvas.TextOut(0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)),'-'+inttohex(RelativeBase-currentaddress,8));
+
+      end;
+    end
+    else
+    begin
+      {$ifdef USELAZFREETYPE}
+      if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+        drawer.DrawText(inttohex(currentaddress,8), FTFont,0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+      else
+      {$endif}
+        offscreenbitmap.Canvas.TextOut(0, 2+2*textheight+(i*(textheight+fspaceBetweenLines)),inttohex(currentaddress,8));
+
+    end;
+
+    bytepos:=0;
+    for j:=0 to bytesperline-1 do
+    begin
+      if inModule(currentaddress) then
+      begin
+        offscreenbitmap.canvas.brush.color:=colors[hcsStatic].backgroundcolor;
+        offscreenbitmap.canvas.Font.Color:=colors[hcsStatic].fontcolor; //  clGreen
+      end
+      else
+      begin
+        offscreenbitmap.canvas.brush.color:=colors[hcsNormal].backgroundcolor;
+        offscreenbitmap.canvas.Font.Color:=colors[hcsNormal].fontcolor; //clWindowText;
+      end;
+
+      if fhasSelection and inrangex(currentaddress,minx(selected,selected2),maxx(selected,selected2)) then
+      begin
+        offscreenbitmap.canvas.brush.color:=colors[hcsHighlighted].backgroundcolor;
+        offscreenbitmap.canvas.Font.Color:=colors[hcsHighlighted].fontcolor;  //clred
+      end;
+
+
+
+
+      //if isEditing and ((currentAddress=selected) or ((editingtype=hrchar) and ((CharEncoding=ceUtf16) and (currentaddress=selected+1)))) then
+      if isEditing and inrangex(currentAddress, selected, selected+selectedcharsize-1) then
+      begin
+        if (editingtype=hrByte) and (currentaddress=selected) then
+        begin
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsEditing].backgroundcolor;    //clHighlight;
+          offscreenbitmap.canvas.Font.Color:=colors[hcsEditing].fontcolor; //clHighlightText;
+        end
+        else
+        begin
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsSecondaryEditing].backgroundcolor; //clYellow;
+          offscreenbitmap.canvas.Font.Color:=colors[hcsSecondaryEditing].fontcolor; //clWindowText;
+        end;
+      end;
+
+
+      {$IFNDEF STANDALONEHV}
+      if debuggerthread<>nil then
+      begin
+        //check if the current address has a breakpoint
+        bp:=debuggerthread.isBreakpoint(currentaddress);
+        if bp<>nil then
+        begin
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsBreakpoint].backgroundcolor; //clgreen
+          offscreenbitmap.canvas.Font.Color:=colors[hcsBreakpoint].fontcolor; //clblack
+        end;
+      end;
+      {$ENDIF}
+
+
+      //todo: refactor this
+
+      displaythis:=false;
+      case displayType of
+        dtByte: begin changelist.values[itemnr]:=getByte(currentAddress); displaythis:=true; end;
+        dtByteDec: begin changelist.values[itemnr]:=getByteDec(currentAddress); displaythis:=true; end;
+        dtWord: if (j mod 2)=0 then begin changelist.values[itemnr]:=getWord(currentAddress); displaythis:=true; end;
+        dtWordDec: if (j mod 2)=0 then begin changelist.values[itemnr]:=getWordDec(currentAddress); displaythis:=true; end;
+        dtDWord: if (j mod 4)=0 then begin changelist.values[itemnr]:=getDWord(currentAddress); displaythis:=true; end;
+        dtDWordDec: if (j mod 4)=0 then begin changelist.values[itemnr]:=getDWordDec(currentAddress); displaythis:=true; end;
+        dtQWord: if (j mod 8)=0 then begin changelist.values[itemnr]:=getQWord(currentAddress); displaythis:=true; end;
+        dtQWordDec: if (j mod 8)=0 then begin changelist.values[itemnr]:=getQWordDec(currentAddress); displaythis:=true; end;
+        dtSingle: if (j mod 4)=0 then begin changelist.values[itemnr]:=getsingle(currentAddress); displaythis:=true; end;
+        dtDouble: if (j mod 8)=0 then begin changelist.values[itemnr]:=getDouble(currentAddress); displaythis:=true; end;
+        dtCustom: if (j mod customtype.bytesize)=0 then begin changelist.values[itemnr]:=getCustomTypeValue(currentAddress); displaythis:=true; end;
+      end;
+
+      if fShowDiffHV<>nil then
+      begin
+        //slows it down a lot, especially fucks up the getByte function
+        compareToAddress:=fShowDiffHv.fAddress+currentAddress-fAddress;
+
+        case displayType of
+          dtByte: different:=changelist.values[itemnr]<>fShowDiffHV.getByte(compareToAddress);
+          dtByteDec: different:=changelist.values[itemnr]<>fShowDiffHV.getByteDec(compareToAddress);
+          dtWord: if (j mod 2)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getWord(compareToAddress);
+          dtWordDec: if (j mod 2)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getWordDec(compareToAddress);
+          dtDWord: if (j mod 4)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getDWord(compareToAddress);
+          dtDWordDec: if (j mod 4)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getDWordDec(compareToAddress);
+          dtQWord: if (j mod 4)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getQWord(compareToAddress);
+          dtQWordDec: if (j mod 4)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getQWordDec(compareToAddress);
+          dtSingle: if (j mod 4)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getsingle(compareToAddress);
+          dtDouble: if (j mod 8)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getDouble(compareToAddress);
+          dtCustom: if (j mod customtype.bytesize)=0 then different:=changelist.values[itemnr]<>fShowDiffHV.getCustomTypeValue(compareToAddress);
+        end;
+
+        if different then
+        begin
+          offscreenbitmap.canvas.Font.Color:=colors[hcsDifferent].fontcolor; //  clYellow;
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsDifferent].backgroundcolor; //clBlue;
+        end;
+      end;
+
+
+      if gettickcount-changelist.LastChange[itemnr]<fadetimer then
+      begin
+        offscreenbitmap.canvas.Brush.Color:=CalculateGradientColor((fadetimer-(gettickcount-changelist.LastChange[itemnr]))/(fadetimer div 100), fadeColor, offscreenbitmap.canvas.Brush.Color);
+        if offscreenbitmap.canvas.Font.Color=fadecolor then
+          offscreenbitmap.canvas.Font.Color:=colors[hcsDifferent].fontcolor;
+      end;
+
+      if displaythis then
+      begin
+        s:=changelist.values[itemnr];
+        if assigned(fOnValueRender) then
+          fOnValueRender(self, currentaddress, s);
+        {$ifdef USELAZFREETYPE}
+        if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          drawer.DrawText(s, FTFont,bytestart+bytepos*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+        else
+        {$endif}
+          offscreenbitmap.canvas.TextOut(bytestart+bytepos*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines)) , s);
+
+      end;
+
+
+      //if isEditing and ((currentAddress=selected) or ((editingtype=hrByte) and ((CharEncoding=ceUtf16) and (currentaddress=selected+1)))) then
+      if isEditing and inrangex(currentAddress, selected, selected+selectedcharsize-1) then
+      begin
+        if (editingtype=hrChar) and (currentaddress=selected) then
+        begin
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsEditing].backgroundcolor;  //clHighlight;
+          offscreenbitmap.canvas.Font.Color:=colors[hcsEditing].fontcolor; //clHighlightText;
+        end
+        else
+        begin
+          offscreenbitmap.canvas.Brush.Color:=colors[hcsSecondaryEditing].backgroundcolor; //clYellow;
+          offscreenbitmap.canvas.Font.Color:=colors[hcsSecondaryEditing].fontcolor; //clWindowText;
+        end;
+      end;
+
+      if currentAddress=nextCharAddress then //(fCharEncoding in [ceAscii, ceUtf8]) or (j mod 2=0) then
+      begin
+        char:=getChar(currentAddress, lastcharsize);
+
+        if assigned(fOnCharacterRender) then
+          fOnCharacterRender(self, currentaddress, char);
+
+        {$ifdef USELAZFREETYPE}
+        if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          drawer.DrawText(char, FTFont,charstart+j*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), TColorToFPColor(ColorToRGB(offscreenbitmap.canvas.Font.Color)), [ftaLeft, ftaTop])
+        else
+        {$endif}
+          offscreenbitmap.canvas.TextOut(charstart+j*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines)), char); //char
+
+
+        inc(nextCharAddress, lastcharsize);
+      end;
+
+
+      offscreenbitmap.canvas.Font.Color:=colors[hcsNormal].fontcolor; //  clWindowText;
+      offscreenbitmap.canvas.Brush.Color:=colors[hcsNormal].backgroundcolor; //clBtnFace;
+
+      if isEditing and (currentAddress=selected) then
+      begin
+        //render the carret
+        offscreenbitmap.canvas.Pen.Width:=2;
+        offscreenbitmap.canvas.Pen.Color:=cursorcolor;
+
+        if editingtype=hrByte then //draw the carret for the byte
+        begin
+          {$ifdef USELAZFREETYPE}
+          if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          begin
+            drawer.DrawVertLine(0+bytestart+bytepos*charsize+editingCursorPos*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines))+1, 2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2, colRed);
+            drawer.DrawVertLine(1+bytestart+bytepos*charsize+editingCursorPos*charsize, 2+2*textheight+(i*(textheight+fspaceBetweenLines))+1, 2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2, colRed);
+          end
+          else
+          {$endif}
+            offscreenbitmap.Canvas.Line(1+bytestart+bytepos*charsize+editingCursorPos*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+1,1+bytestart+bytepos*charsize+editingCursorPos*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2)
+
+        end
+        else //draw the carret for the char
+        begin
+          {$ifdef USELAZFREETYPE}
+          if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+          begin
+            drawer.DrawVertLine(0+charstart+j*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+1,2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2, colRed);
+            drawer.DrawVertLine(1+charstart+j*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+1,2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2, colRed);
+          end
+          else
+          {$endif}
+            offscreenbitmap.Canvas.Line(1+charstart+j*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+1,1+charstart+j*charsize,2+2*textheight+(i*(textheight+fspaceBetweenLines))+textheight-2);
+
+        end;
+
+        offscreenbitmap.canvas.Pen.Width:=1;
+
+
+      end;
+
+      bytepos:=bytepos+3;
+      if DisplayType=dtByteDec then   //byte decimal is special as it has a big chance it's going to be bigegr than 99
+        inc(bytepos);
+
+      inc(currentaddress);
+      inc(itemnr);
+    end;
+  end;
+
+  for i:=0 to seperatorindex-1 do
+  begin
+    {$ifdef USELAZFREETYPE}
+    if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+    begin
+      drawer.DrawVertLine(bytestart+(seperators[i]+1)*byteSizeWithoutChar-(charsize shr 1),(textheight+fspaceBetweenLines),mbcanvas.height, colYellow);
+      drawer.DrawVertLine(charstart+(seperators[i]+1)*charsize,(textheight+fspaceBetweenLines),mbcanvas.height, colYellow);
+    end
+    else
+    {$endif}
+    begin
+      offscreenbitmap.Canvas.Pen.Color:=seperatorColor; // clYellow;
+      offscreenbitmap.Canvas.PenPos:=point(bytestart+(seperators[i]+1)*byteSizeWithoutChar-(charsize shr 1),(textheight+fspaceBetweenLines));
+      offscreenbitmap.Canvas.LineTo(bytestart+(seperators[i]+1)*byteSizeWithoutChar-(charsize shr 1),mbcanvas.height);
+
+      offscreenbitmap.Canvas.PenPos:=point(charstart+(seperators[i]+1)*charsize,(textheight+fspaceBetweenLines));
+      offscreenbitmap.Canvas.LineTo(charstart+(seperators[i]+1)*charsize,mbcanvas.height);
+    end;
+  end;
+
+{$ifdef USELAZFREETYPE}
+  if (not UseOriginalRenderingSystem) and (drawer<>nil) then
+  begin
+    drawer.DrawHorizLine(0,textheight*2, charstart+bytesperline*charsize, colBlack);
+  end
+  else
+{$endif}
+  begin
+    offscreenbitmap.Canvas.Pen.Color:=toplinecolor; //clWindowtext;// clBlack;
+    offscreenbitmap.Canvas.PenPos:=point(0,textheight*2);
+    offscreenbitmap.Canvas.LineTo(charstart+bytesperline*charsize,textheight*2);
+  end;
+
+
+{$ifdef USELAZFREETYPE}
+  if (not UseOriginalRenderingSystem) and (IntfImage<>nil) then
+  begin
+    b:=tbitmap.create();
+    b.LoadFromIntfImage(IntfImage);
+    offscreenbitmap.Canvas.Draw(0,0,b);
+    b.free;
+  end;
+{$endif}
+
+  v_qword:=int64(getQWordValue(SelectionStart, unreadable));
+  if not unreadable then
+    s:=format(': byte: %d word: %d integer: %d int64: %d float:%f double: %f',[integer(v_byte), integer(v_word), v_int, v_qword,v_float, v_double])
+  else
+    s:='';
+
+
+  if selectionstart=0 then statusbar.panels[0].Text:='' else
+  begin
+    if selected<>selected2 then
+      statusbar.panels[0].Text:=format('%.8x - %.8x (%d '+rsBytes+') %s',[SelectionStart, SelectionStop, SelectionStop-SelectionStart+1, s])
+    else
+      statusbar.panels[0].Text:=format('%.8x %s',[SelectionStart, s])
+  end;
+
+  lastrendertime:=gettickcount64-starttime;
+end;
+
+procedure THexView.setAddress(a: ptrUint);
+begin
+  fAddress:=a;
+  if changelist<>nil then
+    changelist.Clear;
+
+  if fShowDiffHv<>nil then
+  begin
+    LoadMemoryRegion;
+    fShowDiffHv.LoadMemoryRegion;
+
+    if fLockedTo=nil then
+      fShowDiffHv.update;
+  end;
+
+  if fLockedTo<>nil then
+  begin
+    //first update the other
+    fLockedTo.fAddress:=fLockedTo.fLockedToBaseAddress+(a-fLockedToBaseAddress);
+
+    if fLockedTo.changelist<>nil then
+      fLockedTo.changelist.clear;
+
+    flockedTo.update;
+    //and now for myself
+  end;
+
+  //update;
+end;
+
+procedure THexView.hexviewResize(sender: TObject);
+var oldsizex,oldsizey: integer;
+    seperatorcount: integer;
+begin
+  if UseRelativeBase then
+  begin
+    addresswidth:=offscreenbitmap.Canvas.TextWidth('+'+inttohex(fAddress,8));
+  end
+  else
+  begin
+    {$ifdef cpu64}
+
+    if fAddress<ptrUint($100000000) then
+      addresswidth:=addresswidthdefault
+    else
+    begin
+      addresswidth:=offscreenbitmap.Canvas.TextWidth(inttohex(fAddress,8));
+      addresswidth:=max(offscreenbitmap.Canvas.TextWidth(inttohex(fAddress,8)), offscreenbitmap.Canvas.TextWidth(inttohex(fAddress+totallines*bytesPerLine,8)));
+    end;
+    {$else}
+    addresswidth:=addresswidthdefault;
+    {$endif}
+  end;
+
+  oldsizex:=bytesperline;
+  oldsizey:=totallines;
+
+  bytestart:=addresswidth+8;
+
+  usablewidth:=mbCanvas.ClientWidth-addresswidth-8;
+
+  if flockedRowSize>0 then
+    bytesPerLine:=flockedRowSize
+  else
+    bytesPerLine:=(usablewidth div bytesize) and $fffffff8;
+
+  if bytesperline<=0 then
+    bytesperline:=8;
+
+  charstart:=bytestart+bytesperline*byteSizeWithoutChar;
+
+
+  totallines:=1+(mbCanvas.clientHeight-(2+textheight*2)) div (textheight+fspaceBetweenLines);  //-(textheight*2) for the header
+  if totallines<=0 then
+    totallines:=1;
+
+
+  if (oldsizex<>bytesperline) or (oldsizey<>totallines) then
+    update;
+end;
+
+procedure THexView.update;
+var oldAddressWidth: integer;
+{$ifdef cpu64}
+defaultrange: ptrUint;
+{$endif}
+begin
+  //inherited update;
+
+  if offscreenbitmap<>nil then
+  begin
+    if offscreenbitmap.Width<mbcanvas.width then
+      offscreenbitmap.Width:=mbcanvas.width;
+
+    if offscreenbitmap.Height<mbCanvas.width then
+      offscreenbitmap.Height:=mbcanvas.Height;
+
+    offscreenbitmap.Canvas.Brush.Color:=colors[hcsNormal].backgroundcolor;
+    offscreenbitmap.Canvas.font.color:=colors[hcsNormal].fontcolor;
+    offscreenbitmap.Canvas.FillRect(mbcanvas.ClientRect);
+
+    oldAddressWidth:=addresswidth;
+    {$ifdef cpu64}
+    defaultrange:=UINT_PTR($100000000);
+    if fAddress<defaultrange then
+      addresswidth:=addresswidthdefault
+    else
+    begin
+      addresswidth:=offscreenbitmap.Canvas.TextWidth(inttohex(fAddress,8));
+      addresswidth:=max(offscreenbitmap.Canvas.TextWidth(inttohex(fAddress,8)), offscreenbitmap.Canvas.TextWidth(inttohex(fAddress+totallines*bytesPerLine,8)));
+    end;
+    {$else}
+    addresswidth:=addresswidthdefault;
+    {$endif}
+
+    if oldAddressWidth<>addresswidth then
+      hexviewResize(self);
+
+    LoadMemoryRegion;
+    updateMemoryInfo;
+    render;
+
+    mbcanvas.Repaint;
+    lastupdate:=gettickcount;
+  end;
+
+  if (lastaddress<>faddress) and assigned(fonAddressChange) then
+    fonAddressChange(self, faddress);
+
+  lastaddress:=fAddress;
+
+  if ((lastselection1<>selected) or (lastselection2<>selected2)) and assigned(fOnByteSelect) then
+    fOnByteSelect(self, selected, selected2);
+
+  lastselection1:=selected;
+  lastselection2:=selected2;
+end;
+
+procedure THexView.OnLostFocus(sender: TObject);
+begin
+  self.SetFocus;
+end;
+
+procedure THexView.AddToBackList(address: pointer);
+begin
+  backlist.Push(address);
+end;
+
+function THexView.hasBackList: boolean;
+begin
+  result:=backlist.Count>0;
+end;
+
+procedure THexView.Back;
+begin
+  if (backlist.Count>0) then //not editing and something in the backlist
+    address:=qword(backlist.Pop);
+end;
+
+function THexView.CanFollow: boolean;
+var start,stop: ptruint;
+begin
+  result:=false;
+  if hasSelection then
+  begin
+    GetSelectionRange(start, stop);
+    result:=(stop-start)+DisplayTypeByteSize(fdisplaytype)=processhandler.pointersize;
+  end;
+end;
+
+procedure THexView.Follow;
+var
+  gotoaddress: qword;
+  x: ptruint;
+{$IFNDEF STANDALONEHV}
+  mb: TMemoryBrowser;
+{$ENDIF}
+  psize: integer;
+begin
+  if canfollow then
+  begin
+    //go to this selected address
+    gotoaddress:=0;
+
+    psize:=1+getSelectionStart-getSelectionStop;
+    if psize<4 then
+      psize:=processhandler.pointersize;
+
+    if psize>sizeof(gotoaddress) then
+      psize:=sizeof(gotoaddress);
+
+
+    if ReadProcessMemory(processhandle, pointer(getSelectionStart), @gotoaddress, psize,x) then
+    begin
+      //save the current address in the history
+      {$IFNDEF STANDALONEHV}
+      if ssshift in GetKeyShiftState then
+      begin
+        //spawn a new memoryview window and set the address to there
+        memorybrowser.Newwindow1.Click;
+        mb:=TMemoryBrowser(MemoryBrowsers[memorybrowsers.count-1]);
+        mb.hexview.Address:=gotoaddress;
+        mb.show;
+      end
+      else
+      {$ENDIF}
+      begin
+        backlist.push(pointer(address));
+
+        //and go to this new address
+        address:=gotoaddress;
+        fhasSelection:=false;
+        isEditing:=false;
+      end;
+    end;
+  end;
+
+end;
+
+procedure THexView.mbPaint(sender: TObject);
+var cr: Trect;
+begin
+  cr:=mbcanvas.Canvas.ClipRect;
+  mbcanvas.Canvas.CopyRect(cr,offscreenbitmap.Canvas,cr);
+end;
+
+
+procedure THexview.setHexFont(f: TFont);
+begin
+  fHexFont.Assign(f);
+
+  offscreenBitmap.Canvas.Font.Assign(fHexFont);
+  mbCanvas.Font.Assign(fHexFont);
+
+  textheight:=offscreenbitmap.Canvas.TextHeight('X?');
+  addresswidthdefault:=offscreenbitmap.Canvas.TextWidth('XXXXXXXX');
+  {$ifdef USELAZFREETYPE}
+  if (FTFont<>nil) then
+  begin
+    charsize:=ceil(FTFont.TextWidth('X'));
+    byteSize:=ceil(FTFont.TextWidth('XX X'));
+    byteSizeWithoutChar:=ceil(FTFont.TextWidth('XX '));
+  end
+  else
+  {$endif}
+  begin
+    charsize:=offscreenbitmap.Canvas.TextWidth('X');
+    byteSize:=offscreenbitmap.Canvas.TextWidth('XX X'); //byte space and the character it represents
+    byteSizeWithoutChar:=offscreenbitmap.Canvas.TextWidth('XX ');
+  end;
+
+  hexviewResize(self);
+  update;
+end;
+
+procedure THexview.setCR3(pa: QWORD);
+begin
+  fcr3:=pa;
+end;
+
+function THexview.ReadProcessMemory(hProcess: THandle; lpBaseAddress, lpBuffer: Pointer; nSize: size_t; var lpNumberOfBytesRead: PTRUINT): BOOL;
+begin
+
+  if fcr3=0 then
+    result:=newkernelhandler.ReadProcessMemory(hProcess, lpBaseAddress, lpBuffer, nsize, lpNumberOfBytesRead)
+  {$ifdef windows}
+  else
+    result:=ReadProcessMemoryCR3(fcr3,lpBaseAddress, lpBuffer, nsize, lpNumberOfBytesRead)
+  {$endif};
+end;
+
+function THexview.WriteProcessMemory(hProcess: THandle; const lpBaseAddress: Pointer; lpBuffer: Pointer; nSize: DWORD; var lpNumberOfBytesWritten: PTRUINT): BOOL;
+begin
+  if fcr3=0 then
+    result:=newkernelhandler.WriteProcessMemory(hProcess, lpBaseAddress, lpBuffer, nSize, lpNumberOfBytesWritten)
+  {$ifdef windows}
+  else
+    result:=WriteProcessMemoryCR3(fcr3, lpBaseAddress, lpBuffer, nsize, lpNumberOfBytesWritten)
+  {$endif};
+end;
+
+
+function THexview.VirtualQueryEx(hProcess: THandle; lpAddress: Pointer; var lpBuffer: TMemoryBasicInformation; dwLength: DWORD): DWORD;
+begin
+  if fcr3=0 then
+    result:=newkernelhandler.VirtualQueryEx(hProcess, lpAddress, lpBuffer, dwLength)
+  {$ifdef windows}
+  else
+  begin
+    if GetPageInfoCR3(fcr3,ptruint(lpAddress), lpBuffer) then
+      result:=dwlength
+    else
+      result:=0;
+  end
+  {$endif};
+end;
+
+function THexview.getRegionBase(address: ptruint): ptruint;
+var
+  mbi: TMemoryBasicInformation;
+  currentstart: ptruint;
+begin
+  result:=0;
+  if VirtualQueryEx(processhandle, pointer(address), mbi, sizeof(mbi))=sizeof(mbi) then
+  begin
+    currentstart:=ptruint(mbi.AllocationBase);
+    VirtualQueryEx(processhandle, pointer(currentstart), mbi, sizeof(mbi)) ;
+
+    while VirtualQueryEx(processhandle, pointer(mbi.BaseAddress+mbi.RegionSize), mbi, sizeof(mbi))=sizeof(mbi) do
+    begin
+      if ptruint(mbi.BaseAddress)<currentstart then exit(0); //overflow...
+      if ptruint(mbi.BaseAddress)>address then
+        exit(currentstart);
+
+      currentstart:=ptruint(mbi.BaseAddress);
+    end;
+
+  end;
+end;
+
+
+destructor THexview.destroy;
+begin
+  unlock; //always destroy links
+  EndDifferenceView;
+
+  if changelist<>nil then
+    freeandnil(changelist);
+
+  if verticalscrollbar<>nil then
+    freeandnil(verticalscrollbar);
+
+  if mbCanvas<>nil then
+    freeandnil(mbCanvas);
+
+  if offscreenbitmap<>nil then
+    freeandnil(offscreenbitmap);
+
+  if MemoryMap<>nil then
+    freeandnil(memorymap);
+
+
+  inherited destroy;
+end;
+
+
+
+constructor THexView.create(AOwner: TComponent);
+var sp: TStatusPanel;
+  p: TStatusPanel;
+begin
+  inherited create(AOwner);
+
+  {$ifdef USELAZFREETYPE}
+  if loadCEFreeTypeFonts then
+  begin
+    FTFont:=TFreeTypeFont.Create;
+    FTFont.Name:='Courier New';
+    //FTFont.Hinted:=false; //only for bold
+    //FTFont.SizeInPoints:=12;
+    //FTFont.Style:=[ftsBold];
+
+    IntfImage:=TLazIntfImage.Create(0,0, [riqfRGB]);
+    drawer:=TIntfFreeTypeDrawer.Create(IntfImage);
+  end;
+  {$endif}
+
+  fadetimer:=1000;
+  backlist:=TStack.create;
+
+  DoubleBuffered:=true; // http://cheatengine.org/mantis/view.php?id=280 , no effect for me, but should help those with no theme
+
+  MemoryMap:=TMap.create(ituPtrSize, sizeof(TPageinfo));
+
+  changelist:=TChangelist.create;
+
+  bytesPerSeperator:=8;
+
+  width:=200;
+  height:=200;
+
+  verticalscrollbar:=TScrollBar.Create(self);
+  with verticalscrollbar do
+  begin
+    align:=alright;
+    kind:=sbVertical;
+    pagesize:=2;
+    position:=50;
+
+    parent:=self;
+    OnEnter:=OnLostFocus;
+   // OnChange:=scrollbarChange;
+   // OnKeyDown:=scrollbarKeyDown;
+    OnScroll:=scrollBarScroll;
+  end;
+
+  fHexFont:=tfont.create;
+  fHexFont.Charset:=DEFAULT_CHARSET;
+  fHexFont.Color:=clwindowText;
+  {$IFNDEF STANDALONEHV}
+  fHexFont.Height:=GetFontData(MainForm.font.handle).Height;
+  {$ENDIF}
+  if fHexFont.Height>-13 then
+    fHexFont.Height:=-13;
+
+  fHexFont.Name:='Courier New';
+  fHexFont.Style:=[];
+
+  statusbar:=TStatusBar.Create(self);
+  statusbar.ParentFont:=true;
+  statusbar.AutoSize:=true; //false;
+  statusbar.Name:='statusbar';
+  statusbar.SimplePanel:=false;
+  statusbar.align:=alBottom;
+  statusbar.parent:=self;
+  p:=statusbar.Panels.Add;
+  p.Text:='Selection: <none>';
+  p.Width:=clientwidth+9000;
+
+  statusbar.font.color:=clWindowtext;
+  //statusbar.simpletext:='Selection: <none>';
+
+
+
+
+
+  mbCanvas:=TPaintbox.Create(self);
+  with mbCanvas do
+  begin
+    align:=alClient;
+    ParentFont:=False;
+    Font.Assign(fHexFont);
+    parent:=self;
+    OnPaint:=MbPaint;
+    OnMouseDown:=mbCanvasMouseDown;
+    OnMouseMove:=mbCanvasMouseMove;
+    OnMouseUp:=mbCanvasMouseUp;
+    OnMouseWheel:=mousescroll;
+    OnDblClick:=mbCanvasDoubleClick;
+  end;
+
+  self.OnResize:=hexviewResize;
+
+  offscreenbitmap:=TBitmap.create;
+  offscreenbitmap.PixelFormat:=pf32bit;
+  offscreenbitmap.canvas.font.Assign(fHexFont);
+
+
+  textheight:=offscreenbitmap.Canvas.TextHeight('X?');
+  addresswidthdefault:=offscreenbitmap.Canvas.TextWidth('XXXXXXXX');
+
+  {$ifdef USELAZFREETYPE}
+  if FTFont<>nil then
+  begin
+    charsize:=ceil(FTFont.TextWidth('X'));
+    byteSize:=ceil(FTFont.TextWidth('XX X'));
+    byteSizeWithoutChar:=ceil(FTFont.TextWidth('XX '));
+  end
+  else
+  {$endif}
+  begin
+    charsize:=offscreenbitmap.Canvas.TextWidth('X');
+    byteSize:=offscreenbitmap.Canvas.TextWidth('XX X'); //byte space and the character it represents
+    byteSizeWithoutChar:=offscreenbitmap.Canvas.TextWidth('XX ');
+  end;
+
+
+  colors[hcsNormal].backgroundcolor:=clBtnFace;
+  colors[hcsNormal].fontcolor:=clWindowtext;
+
+  colors[hcsStatic].backgroundcolor:=clBtnFace;
+  colors[hcsStatic].fontcolor:=clGreen;
+
+  colors[hcsHighlighted].backgroundcolor:=clBtnFace;
+  colors[hcsHighlighted].fontcolor:=clRed;
+
+  colors[hcsEditing].backgroundcolor:=clHighlight;
+  colors[hcsEditing].fontcolor:=clHighlighttext;
+
+  colors[hcsSecondaryEditing].backgroundcolor:=clYellow;
+  colors[hcsSecondaryEditing].fontcolor:=clWindowtext;
+
+  colors[hcsBreakpoint].backgroundcolor:=clGreen;
+  colors[hcsBreakpoint].fontcolor:=clBlack;
+
+  colors[hcsDifferent].backgroundcolor:=clBlue;
+  colors[hcsDifferent].fontcolor:=clYellow;
+
+  seperatorColor:=clYellow;
+  cursorColor:=clRed;
+  toplinecolor:=clWindowtext;
+  fadeColor:=clRed;
+
+  update;
+end;
+
+end.
+
++S,A)) or (A>High(PtrUInt)) then
+  begin
+    FStatus.Caption:='Invalid hexadecimal address';
+    Exit;
+  end;
+  SetBaseAddress(PtrUInt(A));
+end;
+
+procedure TEZMultiTypeView.PageClick(Sender: TObject);
+var
+  Delta: PtrUInt;
+begin
+  Delta:=EZRowCount*AddressStep;
+  if TButton(Sender).Tag<0 then
+  begin
+    if FBaseAddress<Delta then SetBaseAddress(0)
+    else SetBaseAddress(FBaseAddress-Delta);
+  end
+  else if FBaseAddress<=High(PtrUInt)-Delta then
+    SetBaseAddress(FBaseAddress+Delta);
+end;
+
+procedure TEZMultiTypeView.ColumnsChanged(Sender: TObject);
+var
+  I, C: Integer;
+begin
+  if FGrid=nil then Exit;
+  C:=1;
+  for I:=0 to High(FTypes) do
+    if FTypes[I].Checked then Inc(C);
+  FGrid.ColCount:=C;
+  FGrid.Cells[0,0]:='Address';
+  FGrid.ColWidths[0]:=155;
+  C:=1;
+  for I:=0 to High(FTypes) do
+    if FTypes[I].Checked then
+    begin
+      FGrid.Cells[C,0]:=EZTypeNames[I];
+      FGrid.ColWidths[C]:=EZColumnWidths[I];
+      Inc(C);
+    end;
+  RefreshRows(nil);
+end;
+
+procedure TEZMultiTypeView.RefreshRows(Sender: TObject);
+var
+  R, I, C: Integer;
+  A, Offset: PtrUInt;
+  B: TEZMemoryBytes;
+  Valid: TEZValidBytes;
+  Unreadable: Boolean;
+  S: string;
+begin
+  if (FGrid=nil) or (FView=nil) then Exit;
+  FView.LoadMemoryRegion;
+  for R:=1 to EZRowCount do
+  begin
+    Offset:=PtrUInt((R-1)*AddressStep);
+    FillChar(Valid, SizeOf(Valid), 0);
+    FillChar(B, SizeOf(B), 0);
+    if FBaseAddress<=High(PtrUInt)-Offset then
+    begin
+      A:=FBaseAddress+Offset;
+      S:=IntToHex(A, SizeOf(PtrUInt)*2);
+      for I:=0 to High(B) do
+        if A<=High(PtrUInt)-PtrUInt(I) then
+        begin
+          B[I]:=FView.getByte(A+PtrUInt(I), Unreadable);
+          Valid[I]:=not Unreadable;
+        end;
+    end
+    else S:='--';
+    if FGrid.Cells[0,R]<>S then FGrid.Cells[0,R]:=S;
+    C:=1;
+    for I:=0 to High(FTypes) do
+      if FTypes[I].Checked then
+      begin
+        try
+          S:=EZValueText(I,B,Valid);
+        except
+          S:='??';
+        end;
+        if FGrid.Cells[C,R]<>S then FGrid.Cells[C,R]:=S;
+        Inc(C);
+      end;
+  end;
+  FStatus.Caption:='Read-only | 32 rows | ?? = unreadable | DWORD/QWORD signed';
+end;
+
+procedure THexView.OpenMultiTypeView(Sender: TObject);
+var
+  Viewer: TEZMultiTypeView;
+begin
+  Viewer:=TEZMultiTypeView.CreateForView(Self);
+  try
+    Viewer.ShowModal;
+  finally
+    Viewer.Free;
+  end;
 end;
 
 procedure THexView.LoadMemoryRegion;
