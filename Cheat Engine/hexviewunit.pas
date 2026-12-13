@@ -233,6 +233,7 @@ type
     procedure setLockedRowsize(s: integer);
     procedure UnlockRowsize;
     procedure EnableMultiTypeView;
+    procedure HighlightMemoryAddress(AAddress: PtrUInt);
     function MultiTypeSelectedAddresses: TEZSelectedAddresses;
     procedure CopySelectionToClipboard;
     procedure GetSelectionRange(var start: ptruint; var stop: ptruint);
@@ -1943,8 +1944,8 @@ type
   TEZListRow = record
     Address: PtrUInt;
     Top, Height: Integer;
-    Text: array[0..6] of string;
-    TokenX, TokenY: array[0..6] of Integer;
+    Text: array[0..10] of string;
+    TokenX, TokenY: array[0..10] of Integer;
   end;
 
   TEZMultiTypeView = class(TPanel)
@@ -1954,7 +1955,12 @@ type
     FScroll: TScrollBar;
     FAddressEdit: TEdit;
     FStepCombo: TComboBox;
-    FTypes: array[0..6] of TCheckBox;
+    FTypes: array[0..10] of TCheckBox;
+    FHighlightTimer: TTimer;
+    FHighlightAddress: PtrUInt;
+    FHighlightUntil: QWord;
+    FHighlightHandle: THandle;
+    FHighlightProcess: DWord;
     FStatus: TLabel;
     FToolbar, FTypeBar, FHeader: TPanel;
     FBaseAddress, FScrollBase: PtrUInt;
@@ -1989,6 +1995,10 @@ type
     procedure GoClick(Sender: TObject);
     procedure PageClick(Sender: TObject);
     procedure LayoutHeader;
+    procedure LayoutTypes(Sender: TObject);
+    procedure HighlightTick(Sender: TObject);
+    procedure HighlightAddress(AAddress: PtrUInt);
+    function HighlightActive: Boolean;
   public
     constructor CreateForView(AView: THexView);
     destructor Destroy; override;
@@ -1996,11 +2006,17 @@ type
   end;
 
 const
-  EZTypeNames: array[0..6] of string =
-    ('Hex', 'Byte', 'Word', 'DWORD', 'QWORD', 'Float', 'Double');
-  EZTypeSuffix: array[0..6] of string = ('h','B','W','D','Q','F','E');
-  EZTypeColor: array[0..6] of TColor =
-    ($00E8E8E8,$006BB6F3,$0075CBEF,$00E7DC76,$00FAA0B5,$00C49BF6,$00FFB482);
+  EZTypeNames: array[0..10] of string =
+    ('Hex', 'Byte', 'Word', 'DWORD', 'QWORD', 'Float', 'Double',
+     'ASCII', 'UTF-8', 'UTF-16 LE', 'UTF-16 BE');
+  EZTypeSuffix: array[0..10] of string = ('h','B','W','D','Q','F','E','','','','');
+  EZTypeColor: array[0..10] of TColor =
+    ($00E8E8E8,$006BB6F3,$0075CBEF,$00E7DC76,$00FAA0B5,$00C49BF6,$00FFB482,
+     $00A5E8B8,$0094D8EC,$00E8C6AD,$00D6ABED);
+  EZTextPreviewBytes = 32;
+  EZHighlightMs = 5000;
+  EZJumpColor = TColor($00305569);
+  EZJumpAccent = TColor($0060D8FF);
   EZBackground = TColor($001D1917);
   EZAlternate = TColor($002A2421);
   EZHoverColor = TColor($00362E29);
@@ -2013,8 +2029,8 @@ const
   EZMaxSelection = 100000;
 
 type
-  TEZMemoryBytes = array[0..7] of Byte;
-  TEZValidBytes = array[0..7] of Boolean;
+  TEZMemoryBytes = array[0..EZTextPreviewBytes-1] of Byte;
+  TEZValidBytes = array[0..EZTextPreviewBytes-1] of Boolean;
 
 function EZValueText(AType: Integer; const B: TEZMemoryBytes;
   const Valid: TEZValidBytes): string;
@@ -2081,6 +2097,106 @@ begin
   end;
 end;
 
+function EZTextValue(AType: Integer; const B: TEZMemoryBytes;
+  const Valid: TEZValidBytes): string;
+var I,J,N: Integer; CP,W,W2,MinCP: Cardinal; S: string;
+    Ended,Partial: Boolean;
+
+  function UnitAt(P: Integer): Cardinal;
+  begin
+    if AType=10 then Result:=(Cardinal(B[P]) shl 8) or B[P+1]
+    else Result:=Cardinal(B[P]) or (Cardinal(B[P+1]) shl 8);
+  end;
+
+  procedure AppendCodepoint(C: Cardinal);
+  begin
+    case C of
+      9: S:=S+'\t';
+      10: S:=S+'\n';
+      13: S:=S+'\r';
+      34: S:=S+'\"';
+      92: S:=S+'\\';
+      else
+        if (C<32) or ((C>=127) and (C<=159)) or
+           ((C>=$202A) and (C<=$202E)) or ((C>=$2066) and (C<=$2069)) or
+           (C=$200E) or (C=$200F) or (C=$061C) or (C=$2028) or (C=$2029) then
+          S:=S+'\u'+IntToHex(C,4)
+        else S:=S+UnicodeToUTF8(C);
+    end;
+  end;
+
+begin
+  S:='';
+  I:=0;
+  Ended:=False;
+  Partial:=False;
+  if not Valid[0] then Exit('??');
+  while I<Length(B) do
+  begin
+    if not Valid[I] then begin Partial:=True; Break; end;
+    CP:=B[I];
+    N:=1;
+    if AType>=9 then
+    begin
+      if I+1>=Length(B) then begin Partial:=True; Break; end;
+      if not Valid[I+1] then begin Partial:=True; Break; end;
+      W:=UnitAt(I);
+      if W=0 then begin Ended:=True; Break; end;
+      N:=2;
+      CP:=W;
+      if (W>=$D800) and (W<=$DBFF) then
+      begin
+        CP:=$FFFD;
+        if I+3<Length(B) then
+          if Valid[I+2] and Valid[I+3] then
+          begin
+            W2:=UnitAt(I+2);
+            if (W2>=$DC00) and (W2<=$DFFF) then
+            begin
+              CP:=$10000+((W-$D800) shl 10)+(W2-$DC00);
+              N:=4;
+            end;
+          end;
+      end
+      else if (W>=$DC00) and (W<=$DFFF) then CP:=$FFFD;
+    end
+    else
+    begin
+      if CP=0 then begin Ended:=True; Break; end;
+      if AType=7 then
+      begin
+        if CP>127 then CP:=Ord('.');
+      end
+      else if CP>=128 then
+      begin
+        MinCP:=0;
+        if (CP>=$C2) and (CP<=$DF) then begin N:=2; CP:=CP and $1F; MinCP:=$80; end
+        else if (CP>=$E0) and (CP<=$EF) then begin N:=3; CP:=CP and $0F; MinCP:=$800; end
+        else if (CP>=$F0) and (CP<=$F4) then begin N:=4; CP:=CP and $07; MinCP:=$10000; end
+        else CP:=$FFFD;
+        if N>1 then
+        begin
+          if I+N>Length(B) then begin Partial:=True; Break; end;
+          for J:=1 to N-1 do
+          begin
+            if (not Valid[I+J]) or ((B[I+J] and $C0)<>$80) then
+            begin
+              N:=1; CP:=$FFFD; Break;
+            end;
+            CP:=(CP shl 6) or (B[I+J] and $3F);
+          end;
+          if (N>1) and ((CP<MinCP) or (CP>$10FFFF) or
+             ((CP>=$D800) and (CP<=$DFFF))) then begin N:=1; CP:=$FFFD; end;
+        end;
+      end;
+    end;
+    AppendCodepoint(CP);
+    Inc(I,N);
+  end;
+  Result:='"'+S+'"';
+  if Partial or not Ended then Result:=Result+'...';
+end;
+
 constructor TEZMemoryList.CreateForView(AView: TEZMultiTypeView);
 begin
   inherited Create(AView);
@@ -2144,7 +2260,7 @@ begin
   if (Button=mbLeft) and (FOwnerView<>nil) then
   begin
     if CanFocus then SetFocus;
-    FOwnerView.SelectRow(FOwnerView.RowAt(Y),Shift,X<32);
+    FOwnerView.SelectRow(FOwnerView.RowAt(Y),Shift,True);
   end;
 end;
 
@@ -2262,7 +2378,7 @@ begin
     FTypes[I].Font.Color:=EZTypeColor[I];
     FTypes[I].Left:=X;
     FTypes[I].Top:=8;
-    FTypes[I].Checked:=True;
+    FTypes[I].Checked:=I<=6;
     Inc(X,FTypes[I].Width+14);
     FTypes[I].OnChange:=ColumnsChanged;
   end;
@@ -2313,13 +2429,21 @@ begin
   FList.Parent:=Self;
   FList.Align:=alClient;
   FAddressEdit.Text:=IntToHex(FBaseAddress,SizeOf(PtrUInt)*2);
+  FHighlightTimer:=TTimer.Create(Self);
+  FHighlightTimer.Enabled:=False;
+  FHighlightTimer.Interval:=EZHighlightMs;
+  FHighlightTimer.OnTimer:=HighlightTick;
   FReady:=True;
+  FTypeBar.OnResize:=LayoutTypes;
+  LayoutTypes(nil);
   RefreshRows(nil);
 end;
 
 destructor TEZMultiTypeView.Destroy;
 begin
   FReady:=False;
+  if FHighlightTimer<>nil then FHighlightTimer.Enabled:=False;
+  if FTypeBar<>nil then FTypeBar.OnResize:=nil;
   if FList<>nil then FList.FOwnerView:=nil;
   inherited Destroy;
 end;
@@ -2466,9 +2590,63 @@ begin
   if C is TLabel then TLabel(C).Left:=FValuesLeft;
 end;
 
+procedure TEZMultiTypeView.LayoutTypes(Sender: TObject);
+var I,X,Y,H,NextHeight: Integer;
+begin
+  if not FReady or (FTypeBar=nil) then Exit;
+  X:=8;
+  Y:=5;
+  H:=0;
+  for I:=0 to High(FTypes) do
+  begin
+    if FTypes[I]=nil then Exit;
+    if (X>8) and (X+FTypes[I].Width>FTypeBar.ClientWidth-8) then
+    begin
+      X:=8;
+      Inc(Y,H+4);
+      H:=0;
+    end;
+    FTypes[I].SetBounds(X,Y,FTypes[I].Width,FTypes[I].Height);
+    Inc(X,FTypes[I].Width+14);
+    H:=Max(H,FTypes[I].Height);
+  end;
+  NextHeight:=Max(32,Y+H+5);
+  if FTypeBar.Height<>NextHeight then FTypeBar.Height:=NextHeight;
+end;
+
+function TEZMultiTypeView.HighlightActive: Boolean;
+begin
+  Result:=(FHighlightUntil<>0) and (GetTickCount64<FHighlightUntil) and
+    (FHighlightHandle=processhandle) and (FHighlightProcess=CurrentProcessId);
+end;
+
+procedure TEZMultiTypeView.HighlightTick(Sender: TObject);
+begin
+  if not HighlightActive then
+  begin
+    FHighlightUntil:=0;
+    FHighlightTimer.Enabled:=False;
+    if FList<>nil then FList.Invalidate;
+  end;
+end;
+
+procedure TEZMultiTypeView.HighlightAddress(AAddress: PtrUInt);
+begin
+  if not FReady or (AAddress>AddressLimit) then Exit;
+  SetBaseAddress(AAddress);
+  FHighlightAddress:=AAddress;
+  FHighlightHandle:=processhandle;
+  FHighlightProcess:=CurrentProcessId;
+  FHighlightUntil:=GetTickCount64+EZHighlightMs;
+  FHighlightTimer.Enabled:=False;
+  FHighlightTimer.Interval:=100;
+  FHighlightTimer.Enabled:=True;
+  FList.Invalidate;
+end;
+
 procedure TEZMultiTypeView.PaintList;
 var C: TCanvas; I,J,X,Y,Index: Integer; Row: TEZListRow; Bg: TColor; Checked: Boolean;
-    R: TRect; Style: TTextStyle;
+    R: TRect; Style: TTextStyle; Jumped, ActiveJump: Boolean;
 begin
   if (FList=nil) or (FList.FBuffer=nil) or (FList.ClientWidth<=0) or (FList.ClientHeight<=0) then Exit;
   FList.FBuffer.SetSize(FList.ClientWidth,FList.ClientHeight);
@@ -2480,17 +2658,25 @@ begin
   Style:=C.TextStyle;
   Style.Clipping:=True;
   Style.Opaque:=False;
+  ActiveJump:=HighlightActive;
   for I:=0 to High(FRows) do
   begin
     Row:=FRows[I];
     Y:=Row.Top;
     Checked:=FindSelected(Row.Address,Index);
-    if Checked then Bg:=EZSelectedColor
+    Jumped:=ActiveJump and (Row.Address=FHighlightAddress);
+    if Jumped then Bg:=EZJumpColor
+    else if Checked then Bg:=EZSelectedColor
     else if I=FHover then Bg:=EZHoverColor
     else if (I mod 2)=0 then Bg:=EZBackground
     else Bg:=EZAlternate;
     C.Brush.Color:=Bg;
     C.FillRect(Rect(0,Y,FList.ClientWidth,Y+Row.Height));
+    if Jumped then
+    begin
+      C.Brush.Color:=EZJumpAccent;
+      C.FillRect(Rect(0,Y,4,Y+Row.Height));
+    end;
     C.Pen.Color:=EZMutedColor;
     C.Brush.Color:=Bg;
     C.Rectangle(10,Y+8,24,Y+22);
@@ -2525,7 +2711,7 @@ procedure TEZMultiTypeView.UpdateSelectionStatus;
 var S: string;
 begin
   if FStatus=nil then Exit;
-  S:=Format('Read-only | %d selected | Ctrl/Shift or checkbox | ?? = unreadable',[Length(FSelected)]);
+  S:=Format('Read-only | %d selected | Click to toggle / Shift range | ?? = unreadable',[Length(FSelected)]);
   if FStatus.Caption<>S then FStatus.Caption:=S;
 end;
 
@@ -2661,12 +2847,18 @@ procedure TEZMultiTypeView.RefreshRows(Sender: TObject);
 var I,N,X,Y,W,LineY,RightEdge: Integer;
     A,Limit: PtrUInt; B: TEZMemoryBytes; Valid: TEZValidBytes;
     Unreadable,ResetContext: Boolean; Row: TEZListRow; C: TCanvas;
+    ReadCount, Chars: Integer;
     P: TPoint;
 begin
   if not FReady or FRefreshing or (FList=nil) then Exit;
   FRefreshing:=True;
   try
     ResetContext:=not SelectionCurrent;
+    if (FHighlightUntil<>0) and not HighlightActive then
+    begin
+      FHighlightUntil:=0;
+      FHighlightTimer.Enabled:=False;
+    end;
     if ResetContext then
     begin
       FBaseAddress:=FView.Address;
@@ -2686,6 +2878,9 @@ begin
     if FList.ClientWidth<FValuesLeft+110 then FValuesLeft:=Max(70,FList.ClientWidth div 2);
     LayoutHeader;
     RightEdge:=Max(FValuesLeft+1,FList.ClientWidth-8);
+    ReadCount:=8;
+    for I:=7 to High(FTypes) do
+      if FTypes[I].Checked then ReadCount:=EZTextPreviewBytes;
     Y:=0;
     N:=0;
     SetLength(FRows,0);
@@ -2698,7 +2893,7 @@ begin
         FillChar(B,SizeOf(B),0);
         FillChar(Valid,SizeOf(Valid),0);
         if processhandle<>0 then
-          for I:=0 to High(B) do
+          for I:=0 to ReadCount-1 do
             if PtrUInt(I)<=Limit-A then
             begin
               B[I]:=FView.getByte(A+PtrUInt(I),Unreadable);
@@ -2713,8 +2908,19 @@ begin
           Row.Text[I]:='';
           if FTypes[I].Checked then
           begin
-            try Row.Text[I]:=EZValueText(I,B,Valid)+EZTypeSuffix[I]+';'
+            try
+              if I<=6 then Row.Text[I]:=EZValueText(I,B,Valid)+EZTypeSuffix[I]+';'
+              else Row.Text[I]:=EZTypeNames[I]+': '+EZTextValue(I,B,Valid)+';';
             except Row.Text[I]:='??'+EZTypeSuffix[I]+';'; end;
+            if I>6 then
+            begin
+              Chars:=UTF8Length(Row.Text[I]);
+              if C.TextWidth(Row.Text[I])+14>RightEdge-FValuesLeft then
+              begin
+                while (Chars>1) and (C.TextWidth(UTF8Copy(Row.Text[I],1,Chars)+'...')+14>RightEdge-FValuesLeft) do Dec(Chars);
+                Row.Text[I]:=UTF8Copy(Row.Text[I],1,Chars)+'...';
+              end;
+            end;
             W:=C.TextWidth(Row.Text[I])+14;
             if (X>FValuesLeft) and (X+W>RightEdge) then
             begin
@@ -2749,6 +2955,13 @@ begin
   finally
     FRefreshing:=False;
   end;
+end;
+
+procedure THexView.HighlightMemoryAddress(AAddress: PtrUInt);
+begin
+  if FMultiTypePanel<>nil then
+    TEZMultiTypeView(FMultiTypePanel).HighlightAddress(AAddress)
+  else Address:=AAddress;
 end;
 
 function THexView.MultiTypeSelectedAddresses: TEZSelectedAddresses;

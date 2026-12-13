@@ -6488,6 +6488,7 @@ begin
   begin
     MemoryBrowser.memoryaddress := foundlist.GetAddress(foundlist3.ItemIndex, b, s);
     memorybrowser.Show;
+    memorybrowser.hexview.HighlightMemoryAddress(memorybrowser.memoryaddress);
   end;
 end;
 
@@ -6556,6 +6557,7 @@ begin
   begin
     memorybrowser.hexview.address := addresslist.selectedrecord.GetRealAddress;
     memorybrowser.Show;
+    memorybrowser.hexview.HighlightMemoryAddress(memorybrowser.hexview.address);
   end;
 end;
 
