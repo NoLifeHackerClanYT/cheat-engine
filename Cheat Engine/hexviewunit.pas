@@ -68,6 +68,7 @@ type
 
     verticalscrollbar: TScrollbar;
     mbCanvas: TPaintbox;
+    FMultiTypePanel: TPanel;
     offscreenBitmap: TBitmap;
     fAddress: ptrUint;
 
@@ -230,7 +231,7 @@ type
     procedure LockRowsize(size: integer=0);
     procedure setLockedRowsize(s: integer);
     procedure UnlockRowsize;
-    procedure OpenMultiTypeView(Sender: TObject);
+    procedure EnableMultiTypeView;
     procedure CopySelectionToClipboard;
     procedure GetSelectionRange(var start: ptruint; var stop: ptruint);
     procedure PasteFromClipboard;
@@ -1919,7 +1920,7 @@ begin
 end;
 
 type
-  TEZMultiTypeView = class(TForm)
+  TEZMultiTypeView = class(TPanel)
   private
     FView: THexView;
     FGrid: TStringGrid;
@@ -1927,7 +1928,6 @@ type
     FStepCombo: TComboBox;
     FTypes: array[0..6] of TCheckBox;
     FStatus: TLabel;
-    FTimer: TTimer;
     FBaseAddress: PtrUInt;
     function AddressStep: Integer;
     procedure SetBaseAddress(AAddress: PtrUInt);
@@ -2022,14 +2022,12 @@ var
   Btn: TButton;
   I, X: Integer;
 begin
-  inherited CreateNew(nil);
+  inherited Create(AView);
   FView:=AView;
-  Caption:='Multi-Type Memory Viewer';
-  Position:=poScreenCenter;
-  Width:=1100;
-  Height:=600;
-  Constraints.MinWidth:=700;
-  Constraints.MinHeight:=320;
+  Parent:=AView;
+  Align:=alClient;
+  BevelOuter:=bvNone;
+  Caption:='';
 
   Toolbar:=TPanel.Create(Self);
   Toolbar.Parent:=Self;
@@ -2052,7 +2050,6 @@ begin
   Btn.SetBounds(246, 7, 60, 25);
   Btn.Caption:='Go';
   Btn.OnClick:=GoClick;
-  Btn.Default:=True;
 
   Btn:=TButton.Create(Self);
   Btn.Parent:=Toolbar;
@@ -2120,17 +2117,10 @@ begin
   FGrid.Font.Name:='Consolas';
   FGrid.Font.Size:=10;
 
-  if AView.HasSelection then
-    FBaseAddress:=AView.SelectionStart
-  else
-    FBaseAddress:=AView.Address;
+  FBaseAddress:=AView.Address;
   FAddressEdit.Text:=IntToHex(FBaseAddress, SizeOf(PtrUInt)*2);
   ColumnsChanged(nil);
 
-  FTimer:=TTimer.Create(Self);
-  FTimer.Interval:=350;
-  FTimer.OnTimer:=RefreshRows;
-  FTimer.Enabled:=True;
 end;
 
 function TEZMultiTypeView.AddressStep: Integer;
@@ -2145,6 +2135,7 @@ end;
 
 procedure TEZMultiTypeView.SetBaseAddress(AAddress: PtrUInt);
 begin
+  FView.Address:=AAddress;
   FBaseAddress:=AAddress;
   FAddressEdit.Text:=IntToHex(FBaseAddress, SizeOf(PtrUInt)*2);
   RefreshRows(nil);
@@ -2212,6 +2203,11 @@ var
   S: string;
 begin
   if (FGrid=nil) or (FView=nil) then Exit;
+  if FBaseAddress<>FView.Address then
+  begin
+    FBaseAddress:=FView.Address;
+    FAddressEdit.Text:=IntToHex(FBaseAddress, SizeOf(PtrUInt)*2);
+  end;
   FView.LoadMemoryRegion;
   for R:=1 to EZRowCount do
   begin
@@ -2247,16 +2243,14 @@ begin
   FStatus.Caption:='Read-only | 32 rows | ?? = unreadable | DWORD/QWORD signed';
 end;
 
-procedure THexView.OpenMultiTypeView(Sender: TObject);
-var
-  Viewer: TEZMultiTypeView;
+procedure THexView.EnableMultiTypeView;
 begin
-  Viewer:=TEZMultiTypeView.CreateForView(Self);
-  try
-    Viewer.ShowModal;
-  finally
-    Viewer.Free;
-  end;
+  if FMultiTypePanel<>nil then Exit;
+  FMultiTypePanel:=TEZMultiTypeView.CreateForView(Self);
+  mbCanvas.Visible:=False;
+  verticalscrollbar.Visible:=False;
+  PopupMenu:=nil;
+  FMultiTypePanel.BringToFront;
 end;
 
 procedure THexView.LoadMemoryRegion;
@@ -3311,7 +3305,15 @@ var oldAddressWidth: integer;
 defaultrange: ptrUint;
 {$endif}
 begin
-  //inherited update;
+  // The main memory browser uses the inline table instead of the legacy paintbox.
+  if FMultiTypePanel<>nil then
+  begin
+    TEZMultiTypeView(FMultiTypePanel).RefreshRows(Self);
+    if (lastaddress<>faddress) and assigned(fonAddressChange) then
+      fonAddressChange(self, faddress);
+    lastaddress:=fAddress;
+    Exit;
+  end;
 
   if offscreenbitmap<>nil then
   begin
@@ -3547,6 +3549,7 @@ end;
 
 destructor THexview.destroy;
 begin
+  FreeAndNil(FMultiTypePanel);
   unlock; //always destroy links
   EndDifferenceView;
 
