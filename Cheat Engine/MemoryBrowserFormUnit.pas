@@ -2786,8 +2786,7 @@ begin
 end;
 
 procedure TMemoryBrowser.FormCreate(Sender: TObject);
-var multiTypeMenu: TMenuItem;
-  x: array of integer;
+var x: array of integer;
   reg: tregistry;
   f: TFont;
   i: integer;
@@ -2853,11 +2852,6 @@ begin
 
   hexview.OnKeyDown:=hexviewKeyDown;
   hexview.Name:='HexadecimalView';
-
-  multiTypeMenu:=TMenuItem.Create(memorypopup);
-  multiTypeMenu.Caption:='Multi-Type Memory Viewer...';
-  multiTypeMenu.OnClick:=hexview.OpenMultiTypeView;
-  memorypopup.Items.Insert(0, multiTypeMenu);
 
 
 
@@ -3076,7 +3070,7 @@ begin
   lblSpecial.font.color:=clWindowtext;
   sSpecial.Pen.color:=clWindowtext;
 
-
+  hexview.EnableMultiTypeView;
 end;
 
 procedure TMemoryBrowser.Scrollboxscroll(sender: TObject);
