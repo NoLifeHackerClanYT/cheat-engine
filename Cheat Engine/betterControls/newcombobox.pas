@@ -15,6 +15,8 @@ type
   protected
     procedure SetStyle(Val: TComboBoxStyle); override;
     procedure CreateBrush; override;
+    procedure Resize; override;
+    procedure ChildHandlesCreated; override;
 
   public
   end;
@@ -39,6 +41,18 @@ begin
   end;
 
   result:=CallWindowProc(WNDPROC(OriginalComboboxListHandler), wnd, msg, _wparam, _lparam);
+end;
+
+procedure TNewComboBox.Resize;
+begin
+  inherited Resize;
+  ApplyModernCorners(Self,6);
+end;
+
+procedure TNewComboBox.ChildHandlesCreated;
+begin
+  inherited ChildHandlesCreated;
+  ApplyModernCorners(Self,6);
 end;
 
 procedure TNewComboBox.SetStyle(Val: TComboBoxStyle);

@@ -18,7 +18,7 @@ type
 
 implementation
 
-uses betterControls;
+uses betterControls, Graphics;
 
 
 procedure TNewSynEdit.ChildHandlesCreated;
@@ -28,6 +28,8 @@ begin
   begin
     AllowDarkModeForWindow(handle, 1);
     SetWindowTheme(handle, 'Explorer', nil);
+    if Color=Graphics.clWindow then Color:=ColorSet.TextBackground;
+    if Font.Color=Graphics.clWindowText then Font.Color:=ColorSet.FontColor;
   end;
 end;
 

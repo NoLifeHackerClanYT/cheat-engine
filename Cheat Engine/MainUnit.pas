@@ -8463,7 +8463,7 @@ end;
 
 
 procedure EZModernToolbarIcons(Images: TImageList);
-var B: TBitmap; I, W,H: Integer; Ink, Mask: TColor;
+var B, M: TBitmap; I, W,H,PX,PY: Integer; Ink, Mask: TColor;
 
   function X(V: Integer): Integer;
   begin Result:=Round(V*W/24); end;
@@ -8479,13 +8479,17 @@ begin
   W:=Images.Width;
   H:=Images.Height;
   if (W<12) or (H<12) then Exit;
-  Mask:=RGBToColor(255,0,255);
+  if ShouldAppsUseDarkMode then Mask:=RGBToColor(42,46,54)
+  else Mask:=RGBToColor(240,240,240);
   if ShouldAppsUseDarkMode then Ink:=RGBToColor(205,220,235)
   else Ink:=RGBToColor(45,65,84);
   B:=TBitmap.Create;
+  M:=TBitmap.Create;
   try
     B.PixelFormat:=pf24bit;
     B.SetSize(W,H);
+    M.PixelFormat:=pf1bit;
+    M.SetSize(W,H);
     for I:=0 to 7 do
     begin
       if not (I in [0,1,3,4,7]) then Continue;
@@ -8522,9 +8526,16 @@ begin
           L(7,8,10,8); L(7,11,14,11);
         end;
       end;
-      Images.ReplaceMasked(I,B,Mask);
+      M.Canvas.Brush.Color:=clWhite;
+      M.Canvas.FillRect(Rect(0,0,W,H));
+      for PY:=0 to H-1 do
+        for PX:=0 to W-1 do
+          if ColorToRGB(B.Canvas.Pixels[PX,PY])<>ColorToRGB(Mask) then
+            M.Canvas.Pixels[PX,PY]:=clBlack;
+      Images.Replace(I,B,M,True);
     end;
   finally
+    M.Free;
     B.Free;
   end;
 end;

@@ -22,7 +22,27 @@ type
 
 implementation
 
-uses graphics, Menus, Win32WSMenus, betterControls, DwmApi;
+uses graphics, Menus, Win32WSMenus, betterControls, DwmApi, ExtCtrls;
+
+procedure ModernLayoutControls(Parent: TWinControl);
+var I: Integer; C: TControl; P: TPanel;
+begin
+  if Parent=nil then Exit;
+  for I:=0 to Parent.ControlCount-1 do
+  begin
+    C:=Parent.Controls[I];
+    if C is TPanel then
+    begin
+      P:=TPanel(C);
+      if (P.Color=Graphics.clBtnFace) or (P.Color=clDefault) then
+      begin
+        P.Color:=ColorSet.TextBackground;
+        if P.Caption='' then P.BevelOuter:=bvNone;
+      end;
+    end;
+    if C is TWinControl then ModernLayoutControls(TWinControl(C));
+  end;
+end;
 
 constructor TNewForm.Create(TheOwner: TComponent);
 var ldark: dword;
@@ -35,8 +55,9 @@ begin
 
 
     color:=ColorSet.TextBackground;
-    if font.color=clDefault then
+    if (font.color=clDefault) or (font.color=Graphics.clWindowText) then
       font.color:=colorset.FontColor;
+    ModernLayoutControls(Self);
 
 
     if InitDwmLibrary then

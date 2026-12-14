@@ -13,6 +13,7 @@ type
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure Resize; override;
 
   public
   end;
@@ -21,6 +22,12 @@ type
 implementation
 
 uses graphics, Menus, Win32WSMenus, betterControls;
+
+procedure TNewMemo.Resize;
+begin
+  inherited Resize;
+  ApplyModernCorners(Self,6);
+end;
 
 procedure TNewMemo.ChildHandlesCreated;
 begin
@@ -33,11 +40,12 @@ begin
 
     if ShouldAppsUseDarkMode() then
     begin
-     // font.color:=colorset.FontColor;
-      Color:=colorset.TextBackground;
+      font.color:=ColorSet.FontColor;
+      Color:=ColorSet.EditBackground;
     end;
 
   end;
+  ApplyModernCorners(Self,6);
 end;
 
 

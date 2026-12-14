@@ -22,7 +22,10 @@ type
     procedure PaintWindow(DC: HDC); override;
     procedure FontChanged(Sender: TObject); override;
     procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseEnter; override;
+    procedure MouseLeave; override;
   public
+    destructor Destroy; override;
     procedure GetPreferredSize(var PreferredWidth, PreferredHeight: integer; Raw: boolean=false; WithThemeSpace: boolean=true); override;
   published
    { property CustomDraw: boolean read fCustomDraw write fCustomDraw;
@@ -35,6 +38,24 @@ implementation
 
 uses forms, win32proc, betterControls;
 
+destructor TNewRadioButton.Destroy;
+begin
+  FreeAndNil(FCanvas);
+  inherited Destroy;
+end;
+
+procedure TNewRadioButton.MouseEnter;
+begin
+  inherited MouseEnter;
+  if ShouldAppsUseDarkMode then Invalidate;
+end;
+
+procedure TNewRadioButton.MouseLeave;
+begin
+  inherited MouseLeave;
+  if ShouldAppsUseDarkMode then Invalidate;
+end;
+
 procedure TNewRadioButton.GetPreferredSize(var PreferredWidth, PreferredHeight: integer; Raw: boolean=false; WithThemeSpace: boolean=true);
 var r: trect;
   x: integer;
@@ -45,6 +66,11 @@ begin
 
   if ShouldAppsUseDarkMode and (font<>nil) then
   begin
+    if FCanvas=nil then
+    begin
+      FCanvas:=TControlCanvas.Create;
+      TControlCanvas(FCanvas).Control:=Self;
+    end;
     dpiscale:=Screen.PixelsPerInch/96;
     fcanvas.font.size:=font.size;
     r:=rect(trunc(dpiscale)-1,trunc(3*dpiscale),(trunc(dpiscale)-1)*2+PreferredHeight-trunc((3*dpiscale)*2),(trunc(dpiscale)-1)+PreferredHeight-trunc((3*dpiscale)));
@@ -125,7 +151,8 @@ var
 begin
   if fcanvas.Handle<>0 then
   begin
-    facecolor:=parent.color;
+    facecolor:=ColorSet.TextBackground;
+    if Parent<>nil then facecolor:=GetRGBColorResolvingParent;
 
     fcanvas.brush.style:=bsSolid;
     fcanvas.brush.color:=facecolor;
@@ -152,7 +179,14 @@ begin
 
     r:=rect(trunc(dpiscale)-1,trunc(3*dpiscale),(trunc(dpiscale)-1)*2+clientheight-trunc((3*dpiscale)*2),(trunc(dpiscale)-1)+clientheight-trunc((3*dpiscale)));
 
-    fcanvas.Ellipse(r);
+    fCanvas.Brush.Color:=ColorSet.EditBackground;
+    if Enabled then
+    begin
+      fCanvas.Pen.Color:=ColorSet.ButtonBorderColor;
+      if (state<>cbUnchecked) or MouseInClient then fCanvas.Pen.Color:=ColorSet.ButtonBorderColorHover;
+    end
+    else fCanvas.Pen.Color:=ColorSet.ButtonInactiveBorderColor;
+    fCanvas.Ellipse(r);
 
     case state of
       cbChecked, cbGrayed:
@@ -161,6 +195,8 @@ begin
         r2.bottom:=r.bottom-trunc(dpiscale*3);
         r2.left:=r.left+trunc(dpiscale*3);
         r2.right:=r.right-trunc(dpiscale*3);
+        if Enabled then fCanvas.Pen.Color:=RGBToColor(105,200,232)
+        else fCanvas.Pen.Color:=ColorSet.InactiveFontColor;
         fcanvas.brush.color:=fcanvas.pen.color;
         fcanvas.Ellipse(r2);
       end;
@@ -203,7 +239,7 @@ begin
   inherited CreateParams(Params);
   if ShouldAppsUseDarkMode then
   begin
-    fcanvas:=TControlCanvas.Create;
+    if FCanvas=nil then FCanvas:=TControlCanvas.Create;
     TControlCanvas(FCanvas).Control := Self;
 
     if ShouldAppsUseDarkMode() then

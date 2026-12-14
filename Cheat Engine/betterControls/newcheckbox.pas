@@ -25,7 +25,10 @@ type
     procedure PaintWindow(DC: HDC); override;
     procedure FontChanged(Sender: TObject); override;
     procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseEnter; override;
+    procedure MouseLeave; override;
   public
+    destructor Destroy; override;
     procedure GetPreferredSize(var PreferredWidth, PreferredHeight: integer; Raw: boolean=false; WithThemeSpace: boolean=true); override;
   published
    { property CustomDraw: boolean read fCustomDraw write fCustomDraw;
@@ -37,6 +40,24 @@ type
 implementation
 
 uses forms, win32proc, betterControls;
+
+destructor TNewCheckBox.Destroy;
+begin
+  FreeAndNil(FCanvas);
+  inherited Destroy;
+end;
+
+procedure TNewCheckBox.MouseEnter;
+begin
+  inherited MouseEnter;
+  if ShouldAppsUseDarkMode then Invalidate;
+end;
+
+procedure TNewCheckBox.MouseLeave;
+begin
+  inherited MouseLeave;
+  if ShouldAppsUseDarkMode then Invalidate;
+end;
 
 procedure TNewCheckBox.GetPreferredSize(var PreferredWidth, PreferredHeight: integer; Raw: boolean=false; WithThemeSpace: boolean=true);
 var r: trect;
@@ -155,7 +176,8 @@ var
 begin
   if fcanvas.Handle<>0 then
   begin
-    facecolor:=parent.color;
+    facecolor:=ColorSet.TextBackground;
+    if Parent<>nil then facecolor:=GetRGBColorResolvingParent;
 
     fcanvas.brush.style:=bsSolid;
     fcanvas.brush.color:=facecolor;
@@ -183,7 +205,25 @@ begin
 
     r:=rect(trunc(dpiscale)-1,trunc(3*dpiscale),(trunc(dpiscale)-1)*2+clientheight-trunc((3*dpiscale)*2),(trunc(dpiscale)-1)+clientheight-trunc((3*dpiscale)));
 
-    fcanvas.Rectangle(r);
+    if Enabled then
+    begin
+      fCanvas.Brush.Color:=ColorSet.EditBackground;
+      fCanvas.Pen.Color:=ColorSet.ButtonBorderColor;
+      if state<>cbUnchecked then
+      begin
+        fCanvas.Brush.Color:=RGBToColor(105,200,232);
+        fCanvas.Pen.Color:=RGBToColor(105,200,232);
+      end;
+      if MouseInClient then fCanvas.Pen.Color:=ColorSet.ButtonBorderColorHover;
+    end
+    else
+    begin
+      fCanvas.Brush.Color:=ColorSet.ButtonFaceColorDisabled;
+      fCanvas.Pen.Color:=ColorSet.ButtonInactiveBorderColor;
+    end;
+    fCanvas.RoundRect(r.Left,r.Top,r.Right,r.Bottom,4,4);
+    if Enabled then fCanvas.Pen.Color:=RGBToColor(23,25,29)
+    else fCanvas.Pen.Color:=ColorSet.InactiveFontColor;
 
     case state of
       cbChecked:
@@ -211,7 +251,11 @@ begin
 
 
     if enabled then
-      fcanvas.font.color:=colorset.FontColor
+    begin
+      if (Font.Color=clDefault) or (Font.Color=Graphics.clWindowText) then
+        fcanvas.font.color:=colorset.FontColor
+      else fcanvas.font.color:=Font.Color;
+    end
     else
       fcanvas.font.color:=colorset.InactiveFontColor;
 

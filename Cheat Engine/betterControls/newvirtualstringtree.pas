@@ -39,7 +39,9 @@ begin
     begin
       paintinfo.TargetCanvas.pen.color:=colorset.ButtonBorderColor;
       paintinfo.TargetCanvas.brush.color:=inccolor(colorset.TextBackground,8);
-      paintinfo.TargetCanvas.Rectangle(PaintInfo.PaintRectangle);
+      paintinfo.TargetCanvas.FillRect(PaintInfo.PaintRectangle);
+      paintinfo.TargetCanvas.Line(PaintInfo.PaintRectangle.Left,PaintInfo.PaintRectangle.Bottom-1,
+        PaintInfo.PaintRectangle.Right,PaintInfo.PaintRectangle.Bottom-1);
     end;
   end;
 end;
@@ -64,7 +66,8 @@ begin
     OnHeaderDrawQueryElements:=@ohdqe;
     OnAdvancedHeaderDraw:=@oahd;
 
-    colors.UnfocusedSelectionColor:=inccolor(colors.FocusedSelectionColor,8);
+    colors.FocusedSelectionColor:=RGBToColor(37,67,91);
+    colors.UnfocusedSelectionColor:=RGBToColor(41,49,60);
     colors.UnfocusedSelectionBorderColor:=inccolor(colors.FocusedSelectionBorderColor,8);
   end;
 end;

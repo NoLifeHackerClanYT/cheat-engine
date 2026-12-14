@@ -18,7 +18,7 @@ type
 
 implementation
 
-uses betterControls;
+uses betterControls, Graphics;
 
 
 procedure TNewScrollBox.ChildHandlesCreated;
@@ -28,6 +28,7 @@ begin
   begin
     AllowDarkModeForWindow(handle, 1);
     SetWindowTheme(handle, 'Explorer', nil);
+    if (Color=clDefault) or (Color=Graphics.clBtnFace) then Color:=ColorSet.TextBackground;
   end;
 end;
 

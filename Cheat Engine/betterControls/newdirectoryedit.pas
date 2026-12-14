@@ -12,6 +12,7 @@ type
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure Resize; override;
   public
   end;
 
@@ -21,6 +22,12 @@ implementation
 uses betterControls;
 
 
+procedure TNewDirectoryEdit.Resize;
+begin
+  inherited Resize;
+  ApplyModernCorners(Self,6);
+end;
+
 procedure TNewDirectoryEdit.ChildHandlesCreated;
 begin
   inherited ChildHandlesCreated;
@@ -29,8 +36,9 @@ begin
     AllowDarkModeForWindow(handle, 1);
     SetWindowTheme(handle, 'CFD', nil);
 
-    //font.color:=ColorSet.FontColor;
-    color:=ColorSet.TextBackground;
+    font.color:=ColorSet.FontColor;
+    color:=ColorSet.EditBackground;
+    ApplyModernCorners(Self,6);
   end;
 end;
 

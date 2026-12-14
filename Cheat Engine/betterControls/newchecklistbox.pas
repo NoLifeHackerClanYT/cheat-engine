@@ -13,6 +13,7 @@ type
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure Resize; override;
 
   public
   end;
@@ -21,6 +22,12 @@ type
 implementation
 
 uses graphics, Menus, Win32WSMenus, betterControls;
+
+procedure TNewCheckListBox.Resize;
+begin
+  inherited Resize;
+  ApplyModernCorners(Self,6);
+end;
 
 procedure TNewCheckListBox.ChildHandlesCreated;
 begin
@@ -33,9 +40,10 @@ begin
     AllowDarkModeForWindow(handle,1);
     SetWindowTheme(Handle, 'explorer', nil);
 
-    //font.color:=colorset.FontColor;
-    Color:=colorset.TextBackground;
+    font.color:=ColorSet.FontColor;
+    Color:=ColorSet.EditBackground;
   end;
+  ApplyModernCorners(Self,6);
 end;
 
 

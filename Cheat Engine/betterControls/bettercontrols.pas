@@ -7,8 +7,8 @@ interface
 {$ifdef windows}
 
 uses
-  windows,Classes, SysUtils, newRadioButton, newCheckBox, newButton, newListView,
-  newEdit, newMainMenu, newForm, newListBox, newProgressBar, newMemo, newComboBox,
+  windows,Classes, SysUtils, Controls, newRadioButton, newCheckBox, newButton, newListView,
+  newEdit, newMainMenu, newForm, newListBox, newProgressBar, newMemo, newComboBox, newTrackBar,
   newGroupBox, newSpeedButton, newTreeView, newHeaderControl, newScrollBar,
   newScrollBox, {$ifndef bc_skipsynedit}newSynEdit,{$endif}
   newPageControl, newtabcontrol, newStatusBar,
@@ -31,6 +31,7 @@ type
   TForm=class(TNewForm);
   TListBox=class(TNewListBox);
   TProgressBar=class(TNewProgressbar);
+  TTrackBar=class(TNewTrackBar);
   TMemo=class(TNewMemo);
   TComboBox=class(TNewComboBox);
   TGroupBox=class(TNewGroupBox);
@@ -92,6 +93,7 @@ var
   _ShouldAppsUseDarkMode: TShouldAppsUseDarkMode;
 
 
+  procedure ApplyModernCorners(Control: TWinControl; Radius: Integer=6);
   procedure registerDarkModeHintHandler;
   procedure registerDarkModeFormAddHandler;
   {$endif}
@@ -106,7 +108,7 @@ var
 implementation
 
 {$ifdef windows}
-uses forms, controls, Registry, Win32Proc{$ifndef skip_mainunit2}, mainunit2{$endif};
+uses forms, Registry, Win32Proc{$ifndef skip_mainunit2}, mainunit2{$endif};
 
 {$ifdef skip_mainunit2}
 const strCheatEngine='Cheat Engine';
@@ -128,6 +130,29 @@ begin
   Result := RGBToColor(R, G, B);
 end;
 {$ifdef windows}
+procedure ApplyModernCorners(Control: TWinControl; Radius: Integer);
+var R, OldR: HRGN; W, H, D: Integer; Bounds: TRect;
+begin
+  if (Control=nil) or not ShouldAppsUseDarkMode or not Control.HandleAllocated then Exit;
+  if csDestroying in Control.ComponentState then Exit;
+  if not GetWindowRect(Control.Handle,Bounds) then Exit;
+  W:=Bounds.Right-Bounds.Left;
+  H:=Bounds.Bottom-Bounds.Top;
+  if (W<12) or (H<12) then Exit;
+  D:=Min(Radius,Min(W,H) div 3);
+  if D<2 then Exit;
+  R:=CreateRoundRectRgn(0,0,W+1,H+1,D,D);
+  if R=0 then Exit;
+  OldR:=CreateRectRgn(0,0,0,0);
+  try
+    if (OldR<>0) and (GetWindowRgn(Control.Handle,OldR)<>0) and EqualRgn(R,OldR) then Exit;
+    if SetWindowRgn(Control.Handle,R,True)<>0 then R:=0;
+  finally
+    if OldR<>0 then DeleteObject(OldR);
+    if R<>0 then DeleteObject(R);
+  end;
+end;
+
 procedure RefreshImmersiveColorPolicyState_stub; stdcall;
 begin
 end;

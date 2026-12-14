@@ -84,18 +84,20 @@ begin
         else
           c.brush.color:=gb.color;
 
-        c.Pen.color:=clWindowFrame;
+        c.Font.Assign(gb.Font);
+        c.Pen.color:=ColorSet.ButtonBorderColor;
         c.FillRect(ps.rcPaint);
 
 
         r:=rect(0,c.TextHeight('Q') div 2,gb.width,gb.height);
         c.brush.Style:=bsClear;
-        c.Rectangle(r);
+        c.RoundRect(r.Left,r.Top,r.Right,r.Bottom,8,8);
 
-        c.font.color:=gb.font.color;
+        c.font.color:=ColorSet.FontColor;
         c.brush.Style:=bsSolid;
 
         c.TextOut(10,0,gb.Caption);
+        c.Handle:=0;
         c.free;
 
 

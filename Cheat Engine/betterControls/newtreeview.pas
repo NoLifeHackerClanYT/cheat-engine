@@ -12,6 +12,7 @@ type
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure Resize; override;
   public
   end;
 
@@ -19,6 +20,12 @@ type
 implementation
 
 uses betterControls, Graphics;
+
+procedure TNewTreeView.Resize;
+begin
+  inherited Resize;
+  if BorderStyle<>bsNone then ApplyModernCorners(Self,6);
+end;
 
 procedure TNewTreeView.ChildHandlesCreated;
 begin
@@ -36,6 +43,7 @@ begin
     TreeLineColor:=colorset.ButtonBorderColor;
 
     options:=options-[tvoThemedDraw];
+    if BorderStyle<>bsNone then ApplyModernCorners(Self,6);
 
   end;
 end;

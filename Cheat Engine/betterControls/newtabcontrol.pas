@@ -51,10 +51,15 @@ begin
 
   c:=tcanvas.CREATE;
   c.handle:=dis^._hDC;
-  c.Brush.color:=color;
+  c.Brush.color:=ColorSet.EditBackground;
   c.FillRect(dis^.rcItem);
+  if (dis^.itemState and ODS_SELECTED)<>0 then
+  begin
+    c.Pen.Color:=ColorSet.ButtonBorderColorHover;
+    c.Line(dis^.rcItem.Left+3,dis^.rcItem.Bottom-2,dis^.rcItem.Right-3,dis^.rcItem.Bottom-2);
+  end;
 
-  c.Font.color:=font.color; //clWindowText;
+  c.Font.color:=ColorSet.FontColor; //clWindowText;
   ts:=c.TextStyle;
   ts.Alignment:=taCenter;
   ts.Layout:=tlCenter;
@@ -93,7 +98,8 @@ begin
     c.FillRect(c.ClipRect);
 
     //c.pen.color:=clBlue;
-    c.Rectangle(rect(0,0,ClientWidth,ClientHeight));
+    c.Pen.Color:=ColorSet.ButtonBorderColor;
+    c.RoundRect(0,0,ClientWidth,ClientHeight,7,7);
 
     c.free;
   end

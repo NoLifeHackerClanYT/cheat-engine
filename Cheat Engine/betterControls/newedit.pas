@@ -12,6 +12,7 @@ type
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure Resize; override;
   public
   end;
 
@@ -20,6 +21,12 @@ implementation
 
 uses betterControls;
 
+
+procedure TNewEdit.Resize;
+begin
+  inherited Resize;
+  ApplyModernCorners(Self,6);
+end;
 
 procedure TNewEdit.ChildHandlesCreated;
 begin
@@ -38,6 +45,7 @@ begin
     end;
 
   end;
+  ApplyModernCorners(Self,6);
 end;
 
 end.

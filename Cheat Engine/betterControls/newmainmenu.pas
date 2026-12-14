@@ -55,7 +55,7 @@ begin
     mi.fMask := MIM_BACKGROUND or MIM_APPLYTOSUBMENUS;
 
     b:=TBrush.Create;
-    b.color:=$2b2b2b;
+    b.color:=ColorSet.EditBackground;
 
 
     b.Style:=bsSolid;

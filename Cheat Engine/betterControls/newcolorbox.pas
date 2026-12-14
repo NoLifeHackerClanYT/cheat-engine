@@ -14,6 +14,8 @@ type
     creatingBrush: boolean;
   protected
     procedure CreateBrush; override;
+    procedure Resize; override;
+    procedure ChildHandlesCreated; override;
   public
   end;
 
@@ -24,6 +26,18 @@ uses graphics, Menus, Win32WSMenus, betterControls, newComboBox;
 
 
 
+
+procedure TNewColorBox.Resize;
+begin
+  inherited Resize;
+  ApplyModernCorners(Self,6);
+end;
+
+procedure TNewColorBox.ChildHandlesCreated;
+begin
+  inherited ChildHandlesCreated;
+  ApplyModernCorners(Self,6);
+end;
 
 procedure TNewColorBox.CreateBrush;
 var

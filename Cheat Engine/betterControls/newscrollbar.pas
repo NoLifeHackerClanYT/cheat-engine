@@ -12,6 +12,7 @@ type
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure Resize; override;
   public
   end;
 
@@ -21,6 +22,12 @@ implementation
 uses betterControls;
 
 
+procedure TNewScrollBar.Resize;
+begin
+  inherited Resize;
+  ApplyModernCorners(Self,4);
+end;
+
 procedure TNewScrollBar.ChildHandlesCreated;
 begin
   inherited ChildHandlesCreated;
@@ -28,6 +35,7 @@ begin
   begin
     AllowDarkModeForWindow(handle, 1);
     SetWindowTheme(handle, 'Explorer', nil);
+    ApplyModernCorners(Self,4);
   end;
 end;
 

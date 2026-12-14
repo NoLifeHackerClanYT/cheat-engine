@@ -41,6 +41,7 @@ type
     procedure pp(var msg: TMessage); message WM_NOTIFY;
   protected
     procedure ChildHandlesCreated; override;
+    procedure Resize; override;
     function CustomDraw(const ARect: TRect; AStage: TCustomDrawStage): Boolean;  override;
     function CustomDrawItem(AItem: TListItem; AState: TCustomDrawState; AStage: TCustomDrawStage): Boolean; override;
     function CustomDrawSubItem(AItem: TListItem; ASubItem: Integer; AState: TCustomDrawState; AStage: TCustomDrawStage): Boolean; override;
@@ -113,7 +114,14 @@ end;
 
 function TNewListView.CustomDrawItem(AItem: TListItem; AState: TCustomDrawState; AStage: TCustomDrawStage): Boolean;
 begin
-  if ShouldAppsUseDarkMode then Canvas.Brush.style:=bsClear;
+  if ShouldAppsUseDarkMode and (AStage=cdPrePaint) then
+  begin
+    Canvas.Brush.Style:=bsSolid;
+    if cdsSelected in AState then Canvas.Brush.Color:=RGBToColor(37,67,91)
+    else if AItem.Index mod 2=1 then Canvas.Brush.Color:=ColorSet.EditBackground
+    else Canvas.Brush.Color:=Color;
+    Canvas.Font.Color:=ColorSet.FontColor;
+  end;
   result:=inherited CustomDrawItem(AItem, AState, AStage);
 end;
 
@@ -123,6 +131,12 @@ begin
   result:=inherited CustomDrawSubItem(AItem, ASubItem, AState, AStage);
 end;
 
+
+procedure TNewListView.Resize;
+begin
+  inherited Resize;
+  ApplyModernCorners(Self,6);
+end;
 
 procedure TNewListView.ChildHandlesCreated;
 var
@@ -149,8 +163,8 @@ begin
       else
         fDefaultTextColor:=font.color;
 
-      Font.color:=fDefaultTextColor;
-      Color:=fDefaultBackgroundColor;
+      Font.color:=ColorSet.FontColor;
+      Color:=ColorSet.TextBackground;
 
       h:=ListView_GetHeader(handle);
       if (h<>0) and (h<>INVALID_HANDLE_VALUE) then
@@ -162,6 +176,7 @@ begin
     end;
 
   end;
+  ApplyModernCorners(Self,6);
 end;
 
 procedure TNewListView.pp(var msg: TMessage);

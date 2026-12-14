@@ -13,6 +13,7 @@ type
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure Resize; override;
 
   public
   end;
@@ -21,6 +22,12 @@ type
 implementation
 
 uses graphics, Menus, Win32WSMenus, betterControls;
+
+procedure TNewProgressBar.Resize;
+begin
+  inherited Resize;
+  ApplyModernCorners(Self,6);
+end;
 
 procedure TNewProgressBar.ChildHandlesCreated;
 begin
@@ -32,9 +39,10 @@ begin
   begin
     AllowDarkModeForWindow(handle,1);
     SetWindowTheme(Handle,'','');
-    SendMessage(Handle, PBM_SETBARCOLOR, 0,$383838);
-    SendMessage(Handle, PBM_SETBKCOLOR, 0, $999999);
+    SendMessage(Handle, PBM_SETBARCOLOR, 0,RGBToColor(105,200,232));
+    SendMessage(Handle, PBM_SETBKCOLOR, 0,ColorSet.EditBackground);
   end;
+  ApplyModernCorners(Self,6);
 end;
 
 

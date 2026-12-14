@@ -58,6 +58,10 @@ type
     fCheckboxColor: TColor;
     FHoverNode: TTreeNode;
     FHoverPoint: TPoint;
+    FTypePanel: TPanel;
+    FTypeChecks: array[0..8] of TCheckBox;
+    FHiddenByFilter: TFPList;
+    FApplyingFilter, FLayoutFilter, FFilterReady: Boolean;
     fSelectedBackgroundColor: TColor;
     fSelectedSecondaryBackgroundColor: TColor;
     fExpandSignColor: TColor;
@@ -76,6 +80,11 @@ type
 
     descriptionhashlist: TStringhashList;
 
+    procedure TypeFilterChanged(Sender: TObject);
+    procedure LayoutTypeFilter(Sender: TObject);
+    procedure FilterNodeDeleted(Sender: TObject; Node: TTreeNode);
+    procedure ApplyTypeFilter;
+    function FilterIndex(MR: TMemoryRecord): Integer;
     procedure doAnimation(sender: TObject);
 
     function getTreeNodes: TTreenodes;
@@ -268,7 +277,10 @@ end;
 procedure TAddresslist.refresh;
 begin
   if treeview<>nil then
+  begin
+    ApplyTypeFilter;
     treeview.Refresh;
+  end;
 end;
 
 procedure TAddresslist.clear;
@@ -436,7 +448,7 @@ procedure TAddresslist.SelectAll;
 var i: integer;
 begin
   for i:=0 to count-1 do
-    MemRecItems[i].isSelected:=true;
+    MemRecItems[i].isSelected:=MemRecItems[i].treenode.Visible;
 
   refresh;
 end;
@@ -1877,6 +1889,97 @@ begin
   end;
 end;
 
+function TAddresslist.FilterIndex(MR: TMemoryRecord): Integer;
+begin
+  case MR.VarType of
+    vtByte: Result:=0;
+    vtWord: Result:=1;
+    vtDword: Result:=2;
+    vtQword: Result:=3;
+    vtSingle: Result:=4;
+    vtDouble: Result:=5;
+    vtString,vtUnicodeString,vtCodePageString: Result:=6;
+    vtByteArray,vtBinary: Result:=7;
+    else Result:=8;
+  end;
+end;
+
+procedure TAddresslist.FilterNodeDeleted(Sender: TObject; Node: TTreeNode);
+begin
+  if FHiddenByFilter<>nil then FHiddenByFilter.Remove(Node);
+  if FHoverNode=Node then FHoverNode:=nil;
+end;
+
+procedure TAddresslist.LayoutTypeFilter(Sender: TObject);
+var I,X,Y,H: Integer;
+begin
+  if not FFilterReady or FLayoutFilter or (FTypePanel.ClientWidth<40) then Exit;
+  FLayoutFilter:=True;
+  try
+    X:=8; Y:=5; H:=0;
+    for I:=Low(FTypeChecks) to High(FTypeChecks) do
+    begin
+      if (X>8) and (X+FTypeChecks[I].Width>FTypePanel.ClientWidth-8) then
+      begin
+        X:=8; Inc(Y,H+4); H:=0;
+      end;
+      FTypeChecks[I].SetBounds(X,Y,FTypeChecks[I].Width,FTypeChecks[I].Height);
+      Inc(X,FTypeChecks[I].Width+12);
+      H:=Max(H,FTypeChecks[I].Height);
+    end;
+    FTypePanel.Height:=Y+H+6;
+  finally
+    FLayoutFilter:=False;
+  end;
+end;
+
+procedure TAddresslist.ApplyTypeFilter;
+var I,J: Integer; N: TTreeNode; MR: TMemoryRecord; Hide,AllTypes: Boolean;
+begin
+  if not FFilterReady or FApplyingFilter or (FHiddenByFilter=nil) then Exit;
+  AllTypes:=True;
+  for I:=Low(FTypeChecks) to High(FTypeChecks) do
+    if not FTypeChecks[I].Checked then AllTypes:=False;
+  if AllTypes and (FHiddenByFilter.Count=0) then Exit;
+  FApplyingFilter:=True;
+  Treeview.Items.BeginUpdate;
+  try
+    for I:=0 to Treeview.Items.Count-1 do
+    begin
+      N:=Treeview.Items[I];
+      MR:=TMemoryRecord(N.Data);
+      if MR=nil then Continue;
+      // Preserve group hierarchy and script controls; filter only leaf values.
+      Hide:=not MR.IsGroupHeader and (N.Count=0) and
+        (MR.VarType<>vtAutoAssembler) and not FTypeChecks[FilterIndex(MR)].Checked;
+      J:=FHiddenByFilter.IndexOf(N);
+      if Hide then
+      begin
+        if N.Visible then
+        begin
+          MR.isSelected:=False;
+          if J<0 then FHiddenByFilter.Add(N);
+          N.Visible:=False;
+        end;
+      end
+      else if J>=0 then
+      begin
+        N.Visible:=True;
+        FHiddenByFilter.Delete(J);
+      end;
+    end;
+  finally
+    Treeview.Items.EndUpdate;
+    FApplyingFilter:=False;
+  end;
+end;
+
+procedure TAddresslist.TypeFilterChanged(Sender: TObject);
+begin
+  ApplyTypeFilter;
+  Treeview.Invalidate;
+end;
+
 procedure TAddresslist.SelectionUpdate(sender: TObject);
 var shift:TShiftState;
     i: integer;
@@ -1884,6 +1987,7 @@ var shift:TShiftState;
 begin
   //Because the multiselect of lazarus is horribly broken in the build I use, I've just implemented it myself
 
+  if FApplyingFilter then Exit;
   shift:=GetKeyShiftState;
 
   if (GetKeyState(VK_RBUTTON) and $8000)<>0 then
@@ -1903,7 +2007,7 @@ begin
       for i:=min(lastselected,treeview.selected.absoluteIndex) to max(lastselected,treeview.selected.absoluteIndex) do
       begin
         //check if any parent is not expanded, if so, isselected should be false
-        MemRecItems[i].isSelected:=not hasNonExpandedParent(memrecitems[i].treenode.parent);
+        MemRecItems[i].isSelected:=memrecitems[i].treenode.Visible and not hasNonExpandedParent(memrecitems[i].treenode.parent);
       end;
     end
     else
@@ -2023,7 +2127,8 @@ var
   c: Tcolor;
   IconRect: TRect;
   IconColor, IconBackground, RowColor: TColor;
-  HalfIcon: Integer;
+  HalfIcon, OldFontSize, ValueTop: Integer;
+  OldFontStyle: TFontStyles;
   Hot: Boolean;
 begin
   //multiselect implementation
@@ -2265,7 +2370,7 @@ begin
 
 
 
-    linetop:=textrect.Top+1; ;//+((textrect.Bottom-textrect.Top) div 2)-(sender.canvas.TextHeight('DDDD') div 2);
+    linetop:=textrect.Top+Max(0,(textrect.Bottom-textrect.Top-sender.Canvas.TextHeight('Ag')) div 2); ;//+((textrect.Bottom-textrect.Top) div 2)-(sender.canvas.TextHeight('DDDD') div 2);
 
 
     if (not memrec.isGroupHeader or memrec.isAddressGroupHeader) and (memrec.VarType<>vtAutoAssembler) then //if it's not a groupheader of auto assemble script then show the extra data
@@ -2310,7 +2415,18 @@ begin
 
 
           //value
-          sender.Canvas.TextRect(rect(header.Sections[4].left, textrect.top, header.Sections[4].right, textrect.bottom),header.sections[4].left, linetop, memrec.DisplayValue);
+
+          OldFontSize:=Sender.Canvas.Font.Size;
+          OldFontStyle:=Sender.Canvas.Font.Style;
+          try
+            Sender.Canvas.Font.Size:=Max(13,OldFontSize+2);
+            Sender.Canvas.Font.Style:=OldFontStyle+[fsBold];
+            ValueTop:=textrect.Top+Max(0,(textrect.Bottom-textrect.Top-Sender.Canvas.TextHeight('Ag')) div 2);
+            sender.Canvas.TextRect(rect(header.Sections[4].left, textrect.top, header.Sections[4].right, textrect.bottom),header.Sections[4].left+4, ValueTop, memrec.DisplayValue);
+          finally
+            Sender.Canvas.Font.Size:=OldFontSize;
+            Sender.Canvas.Font.Style:=OldFontStyle;
+          end;
         end;
       end;
     end
@@ -2388,8 +2504,10 @@ end;
 procedure TAddressList.DoAutoSize;
 begin
   DisableAutoSizing;
-  header.Height:=header.canvas.GetTextHeight('D')+4;
-
+  if (header=nil) or (treeview=nil) then begin EnableAutoSizing; inherited DoAutoSize; Exit; end;
+  header.Height:=header.canvas.GetTextHeight('D')+10;
+  treeview.DefaultItemHeight:=Max(32,treeview.Canvas.TextHeight('Ag')+14);
+  expandsignsize:=0;
   treeview.Indent:=Treeview.DefaultItemHeight; //checkbox.Bottom-checkbox.Top;
 
   EnableAutoSizing;
@@ -2403,6 +2521,8 @@ begin
 end;
 
 constructor TAddresslist.Create(AOwner: TComponent);
+const TypeNames: array[0..8] of string=('Byte','Word','DWORD','QWORD','Float','Double','Text','Hex/Binary','Other');
+var I: Integer;
 begin
   inherited Create(AOwner);
 
@@ -2410,6 +2530,7 @@ begin
 
   descriptionhashlist:=TStringHashList.Create(false);
 
+  FHiddenByFilter:=TFPList.Create;
   treeview:=TTreeviewWithScroll.create(self); //TTreeview.create(self);
   treeview.name:='List';
 
@@ -2452,6 +2573,7 @@ begin
   treeview.OnMouseDown:=TreeviewMouseDown;
   treeview.OnMouseMove:=TreeviewMouseMove;
   treeview.OnMouseLeave:=TreeviewMouseLeave;
+  treeview.OnDeletion:=FilterNodeDeleted;
   treeview.OnDblClick:=TreeviewDblClick;
 
   //treeview.Options:=treeview.Options+[tvoAllowMultiselect];    Horribly broken
@@ -2459,7 +2581,10 @@ begin
   treeview.parent:=self;
 
   treeview.Options:=treeview.options-[tvoAutoItemHeight];
-  treeview.Options:=treeview.options+[tvoAutoItemHeight];
+  treeview.Font.Name:='Segoe UI';
+  treeview.Font.Size:=11;
+  treeview.ParentFont:=False;
+  treeview.DefaultItemHeight:=Max(32,treeview.Canvas.TextHeight('Ag')+14);
 
 
 
@@ -2468,7 +2593,9 @@ begin
   header.name:='Header';
   header.parent:=self;
   header.Align:=alTop;
-  header.Height:=header.font.GetTextHeight('D')+4;
+  header.Font.Name:='Segoe UI';
+  header.Font.Size:=10;
+  header.Height:=header.font.GetTextHeight('D')+10;
 
   with header.Sections.Add do
   begin
@@ -2487,15 +2614,15 @@ begin
   with header.Sections.Add do
   begin
     Text:=rsAddress;
-    Width:=85;
-    MinWidth:=5;
+    Width:=140;
+    MinWidth:=60;
   end;
 
   with header.Sections.Add do
   begin
     Text:=rsType;
-    Width:=60;
-    MinWidth:=5;
+    Width:=100;
+    MinWidth:=55;
   end;
 
   with header.Sections.Add do
@@ -2508,7 +2635,7 @@ begin
   header.OnSectionTrack:=SectionTrack;
 
   header.OnSectionClick:=SectionClick;
-  header.AutoSize:=true;
+  header.AutoSize:=False;
 
 
   headerpopup:=TPopupmenu.Create(header);
@@ -2523,6 +2650,30 @@ begin
   header.PopupMenu:=headerpopup;
 
 
+  FTypePanel:=TPanel.Create(Self);
+  FTypePanel.Parent:=Self;
+  FTypePanel.Align:=alTop;
+  FTypePanel.Top:=0;
+  FTypePanel.BevelOuter:=bvNone;
+  FTypePanel.Caption:='';
+  FTypePanel.Font.Name:='Segoe UI';
+  FTypePanel.Font.Size:=10;
+  FTypePanel.Height:=34;
+  for I:=Low(FTypeChecks) to High(FTypeChecks) do
+  begin
+    FTypeChecks[I]:=TCheckBox.Create(Self);
+    FTypeChecks[I].Parent:=FTypePanel;
+    FTypeChecks[I].Caption:=TypeNames[I];
+    FTypeChecks[I].AutoSize:=True;
+    FTypeChecks[I].Checked:=True;
+    FTypeChecks[I].Hint:='Show saved records of this type; freeze state is unchanged';
+    FTypeChecks[I].ShowHint:=True;
+    FTypeChecks[I].OnChange:=TypeFilterChanged;
+  end;
+  FFilterReady:=True;
+  FTypePanel.OnResize:=LayoutTypeFilter;
+  LayoutTypeFilter(nil);
+  header.Top:=FTypePanel.Height;
   treeview.ScrollBars:=ssVertical;
   treeview.Align:=alClient;
 
@@ -2552,7 +2703,11 @@ end;
 
 destructor TAddresslist.Destroy;
 begin
+  FFilterReady:=False;
+  if FTypePanel<>nil then FTypePanel.OnResize:=nil;
   clear;
+  if treeview<>nil then treeview.OnDeletion:=nil;
+  FreeAndNil(FHiddenByFilter);
 
   symhandler.RemoveFinishedLoadingSymbolsNotification(SymbolsLoaded);
   inherited destroy;

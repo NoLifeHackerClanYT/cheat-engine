@@ -54,10 +54,12 @@ begin
       OnDrawPanel(self, panel, rect)
     else
     begin
+      ts:=Canvas.TextStyle;
       ts.Alignment:=taLeftJustify;
       ts.Layout:=tlCenter;
-      canvas.font.color:=font.color;
-      canvas.brush.style:=bsClear;
+      canvas.font.color:=ColorSet.FontColor;
+      canvas.brush.style:=bsSolid;
+      Canvas.Brush.Color:=ColorSet.EditBackground;
 
       canvas.fillrect(rect);
 
