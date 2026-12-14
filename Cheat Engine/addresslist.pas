@@ -12,7 +12,7 @@ uses
   LCLIntf, LCLType, Classes, SysUtils, controls, stdctrls, comctrls, ExtCtrls, graphics, Forms,
   math, MemoryRecordUnit, FPCanvas, CEFuncProc, NewKernelHandler, menus,dom,
   XMLRead,XMLWrite, symbolhandler, AddresslistEditor, inputboxtopunit,
-  frmMemrecComboboxUnit, commonTypeDefs, multilineinputqueryunit, LazUTF8, StringHashList, EZTheme, EZTypeBridge, EZValuePreview, {$ifdef windows}EZUIBridge, EZIcons,{$endif} betterControls;
+  frmMemrecComboboxUnit, commonTypeDefs, multilineinputqueryunit, LazUTF8, StringHashList, EZTheme, EZTypeBridge, EZValuePreview, EZLayout, {$ifdef windows}EZUIBridge, EZIcons,{$endif} betterControls;
 
 type
   TTreeviewWithScroll=class(TTreeview)
@@ -2236,7 +2236,7 @@ var
   tempstring: string;
 
   c: Tcolor;
-  IconRect: TRect;
+  IconRect, GlyphRect: TRect;
   IconColor, IconBackground, RowColor: TColor;
   HalfIcon: Integer;
   Hot, GlyphDrawn: Boolean;
@@ -2376,8 +2376,8 @@ begin
 
     if not memrec.AsyncProcessing then
     begin
-      IconRect:=checkbox;
-      InflateRect(IconRect,-1,-1);
+      IconRect:=EZCenterSquare(Rect(checkbox.Left,linerect.Top,checkbox.Right,linerect.Bottom),
+        EZScale(24,Screen.PixelsPerInch));
       cx:=(IconRect.Left+IconRect.Right) div 2;
       cy:=(IconRect.Top+IconRect.Bottom) div 2;
       HalfIcon:=Max(2,Min(IconRect.Right-IconRect.Left,IconRect.Bottom-IconRect.Top) div 3);
@@ -2409,9 +2409,8 @@ begin
       if not memrec.Active then GlyphID:=eziPlay
       else if memrec.IsGroupHeader or (memrec.VarType=vtAutoAssembler) then GlyphID:=eziScriptActive
       else GlyphID:=eziFreeze;
-      GlyphDrawn:=EZTryPaintIcon(Sender.Canvas,GlyphID,
-        Rect(cx-HalfIcon-2,cy-HalfIcon-2,cx+HalfIcon+2,cy+HalfIcon+2),
-        IconColor,Screen.PixelsPerInch);
+      GlyphRect:=EZCenterSquare(IconRect,EZScale(22,Screen.PixelsPerInch));
+      GlyphDrawn:=EZTryPaintIcon(Sender.Canvas,GlyphID,GlyphRect,IconColor,Screen.PixelsPerInch);
       {$endif}
       if not GlyphDrawn then
       begin
@@ -2586,7 +2585,15 @@ begin
 
 
     if sender.Focused and node.Selected then
-      sender.Canvas.DrawFocusRect(linerect);
+    begin
+      if ShouldAppsUseDarkMode then
+      begin
+        Sender.Canvas.Pen.Color:=EZAccent;
+        Sender.Canvas.Pen.Width:=1;
+        Sender.Canvas.Line(linerect.Left,linerect.Top+3,linerect.Left,linerect.Bottom-3);
+      end
+      else Sender.Canvas.DrawFocusRect(linerect);
+    end;
 
     sender.Canvas.Brush.Color:=oldbrushcolor;
   end;

@@ -30,7 +30,7 @@ uses {$ifdef darwin}macport,messages,lcltype,{$endif}
      ,cefreetype,FPCanvas, EasyLazFreeType, LazFreeTypeFontCollection, LazFreeTypeIntfDrawer,
      LazFreeTypeFPImageDrawer, IntfGraphics, fpimage, graphtype
      {$endif}
-     , betterControls, Contnrs;
+     , betterControls, Contnrs, EZTheme;
 
 
 
@@ -916,12 +916,12 @@ begin
       if (IntfImage.Width<>offscreenbitmap.width) or (IntfImage.Height<>offscreenbitmap.Height) then
         IntfImage.SetSize(offscreenbitmap.width, offscreenbitmap.height);
 
-      drawer.FillPixels(TColorToFPColor(ColorToRGB(clBtnFace)));
+      drawer.FillPixels(TColorToFPColor(ColorToRGB(colors[csNormal].backgroundcolor)));
     end
     else
     {$endif}
     begin
-      offscreenbitmap.Canvas.Brush.Color:=clBtnFace;
+      offscreenbitmap.Canvas.Brush.Color:=colors[csNormal].backgroundcolor;
       offscreenbitmap.Canvas.FillRect(rect(0,0,offscreenbitmap.Width, offscreenbitmap.Height));
     end;
 
@@ -1396,6 +1396,11 @@ begin
     parent:=self;
     PopupMenu:=emptymenu;
     color:=clBtnFace;
+    if ShouldAppsUseDarkMode then
+    begin
+      Color:=EZPanel;
+      BevelInner:=bvNone; BevelOuter:=bvNone;
+    end;
   end;
 
   statusinfolabel:=TLabel.Create(self);
@@ -1431,6 +1436,11 @@ begin
     bevelInner:=bvLowered;
     bevelOuter:=bvLowered;
     Color:=colorset.TextBackground;
+    if ShouldAppsUseDarkMode then
+    begin
+      Color:=EZPanel;
+      BevelInner:=bvNone; BevelOuter:=bvNone;
+    end;
 
     ParentFont:=false;
     Font.Charset:=DEFAULT_CHARSET;
@@ -1658,6 +1668,33 @@ begin
   jlCallColor:=clYellow;
 
   statusErrorColor:=clred;
+  if ShouldAppsUseDarkMode then
+  begin
+    c[csNormal].backgroundcolor:=EZBackground;
+    c[csNormal].normalcolor:=EZText;
+    c[csNormal].registercolor:=EZTypeColor(ezvkFloat);
+    c[csNormal].symbolcolor:=EZAddress;
+    c[csNormal].hexcolor:=EZTypeColor(ezvkDword);
+    c[csHighlighted]:=c[csNormal];
+    c[csHighlighted].backgroundcolor:=EZTheme.EZSelected;
+    c[csSecondaryHighlighted]:=c[csNormal];
+    c[csSecondaryHighlighted].backgroundcolor:=EZHover;
+    // Keep distinct breakpoint and trace states, using readable text.
+    c[csBreakpoint]:=c[csNormal];
+    c[csBreakpoint].backgroundcolor:=EZRGB(104,35,48);
+    c[csHighlightedbreakpoint]:=c[csBreakpoint];
+    c[csHighlightedbreakpoint].backgroundcolor:=EZRGB(132,49,67);
+    c[csSecondaryHighlightedbreakpoint]:=c[csHighlightedbreakpoint];
+    c[csUltimap]:=c[csNormal];
+    c[csUltimap].backgroundcolor:=EZRGB(81,66,27);
+    c[csHighlightedUltimap]:=c[csUltimap];
+    c[csHighlightedUltimap].backgroundcolor:=EZRGB(108,85,32);
+    c[csSecondaryHighlightedUltimap]:=c[csHighlightedUltimap];
+    jlConditionalJumpColor:=EZTypeColor(ezvkFloat);
+    jlUnconditionalJumpColor:=EZAddress;
+    jlCallColor:=EZTypeColor(ezvkDouble);
+    statusErrorColor:=EZError;
+  end;
 end;
 
 

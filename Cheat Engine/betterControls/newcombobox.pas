@@ -22,6 +22,7 @@ type
     procedure PaintWindow(DC: HDC); override;
     procedure MouseEnter; override;
     procedure MouseLeave; override;
+    procedure DropDown; override;
     function UseEZPaint: Boolean;
 
   public
@@ -35,7 +36,7 @@ function ComboboxListSubClass(wnd:HWND; msg:UINT; _wparam:WPARAM; _lparam:LPARAM
 
 implementation
 
-uses Menus, Win32WSMenus, betterControls, Forms, Math, EZTheme;
+uses Menus, Win32WSMenus, betterControls, Forms, Math, EZTheme, EZPopupSkin, EZLayout;
 
 
 function ComboboxListSubClass(wnd:HWND; msg:UINT; _wparam:WPARAM; _lparam:LPARAM):LRESULT; stdcall;
@@ -84,7 +85,7 @@ begin
     if not Enabled then Ink:=ColorSet.InactiveFontColor
     else if Focused or MouseInClient then Edge:=ColorSet.ButtonBorderColorHover;
     EZPaintRounded(C,ClientRect,5,ColorSet.EditBackground,Edge);
-    Pad:=EZScale(8,Screen.PixelsPerInch);
+    Pad:=EZScale(10,Screen.PixelsPerInch);
     X:=ClientWidth-Pad-4; Y:=ClientHeight div 2;
     C.Pen.Color:=Ink; C.Pen.Width:=1;
     C.Line(X-4,Y-2,X,Y+2); C.Line(X,Y+2,X+4,Y-2);
@@ -93,6 +94,19 @@ begin
     C.Brush.Style:=bsClear; R:=Rect(Pad,1,ClientWidth-2*Pad-8,ClientHeight-1);
     if R.Right>R.Left then C.TextRect(R,R.Left,R.Top,Text,TS);
   finally C.Handle:=0; C.Free; end;
+end;
+
+procedure TNewComboBox.DropDown;
+var Info: TComboBoxInfo;
+begin
+  inherited DropDown;
+  if not UseEZPaint or Assigned(OnDrawItem) or not HandleAllocated then Exit;
+  FillChar(Info,SizeOf(Info),0); Info.cbSize:=SizeOf(Info);
+  if GetComboBoxInfo(Handle,@Info) then
+  begin
+    EZAttachPopupSkin(Info.hwndList);
+    InvalidateRect(Info.hwndList,nil,False);
+  end;
 end;
 
 procedure TNewComboBox.Resize;
@@ -112,6 +126,8 @@ procedure TNewComboBox.ChildHandlesCreated;
 begin
   inherited ChildHandlesCreated;
   ApplyModernCorners(Self,6);
+  if UseEZPaint and not Assigned(OnDrawItem) then
+    SendMessage(Handle,CB_SETITEMHEIGHT,0,EZRowMetric(Font.GetTextHeight('Ag'),Screen.PixelsPerInch));
 end;
 
 procedure TNewComboBox.SetStyle(Val: TComboBoxStyle);

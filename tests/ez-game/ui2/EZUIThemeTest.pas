@@ -1,9 +1,9 @@
 program EZUIThemeTest;
 {$mode objfpc}{$H+}{$R+}{$Q+}
-uses SysUtils,EZTheme,EZControlState;
+uses SysUtils,Types,EZTheme,EZControlState,EZLayout;
 procedure Check(B: Boolean; const S: string);
 begin if not B then begin WriteLn('FAIL: ',S); Halt(1); end; end;
-var S: TEZControlState; K: TEZValueKind;
+var S: TEZControlState; K: TEZValueKind; R: TRect;
 begin
   Check(EZTypeColor(ezvkByte)=EZRGB(255,90,205),'Byte pink');
   Check(EZTypeColor(ezvkWord)=EZRGB(109,219,109),'Word green');
@@ -25,5 +25,13 @@ begin
   S.Selected:=True; Check(EZVisualState(S)=ezSelected,'selected');
   EZStateEnable(S,False); Check(EZVisualState(S)=ezDisabled,'disabled');
   EZStateEnable(S,True); EZStateCancel(S); Check(EZVisualState(S)=ezSelected,'selection preserved');
-  WriteLn('PASS theme and state assertions');
+  R:=EZCenterSquare(Rect(0,0,48,42),22);
+  Check((R.Left=13) and (R.Top=10) and (R.Right=35) and (R.Bottom=32),'centered icon');
+  R:=EZCenterSquare(Rect(0,0,8,6),24);
+  Check((R.Right-R.Left=6) and (R.Bottom-R.Top=6),'small bounds');
+  R:=EZInset(Rect(0,0,30,18),4,2);
+  Check((R.Left=4) and (R.Top=2) and (R.Right=26) and (R.Bottom=16),'label padding');
+  Check(EZRowMetric(16,96)=30,'row height');
+  Check(EZRowMetric(24,144)=45,'scaled row height');
+  WriteLn('PASS theme, state and layout assertions');
 end.

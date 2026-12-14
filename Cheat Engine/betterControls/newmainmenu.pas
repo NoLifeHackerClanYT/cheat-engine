@@ -29,7 +29,7 @@ type
   end;
 
 implementation
-uses betterControls, forms, LCLType, LCLProc, Math, EZTheme, EZIcons, EZUIBridge;
+uses betterControls, forms, LCLType, LCLProc, Math, EZTheme, EZIcons, EZUIBridge, EZLayout;
 
 procedure TNewMainMenu.firstshow(sender: TObject);
 var M: HMENU; MI: windows.MENUINFO;
@@ -72,18 +72,18 @@ begin
   DPI:=Screen.PixelsPerInch;
   if Caption='-' then
   begin
-    AHeight:=EZScale(8,DPI); AWidth:=EZScale(60,DPI);
+    AHeight:=EZScale(6,DPI); AWidth:=EZScale(60,DPI);
   end
   else if TopLevel then
   begin
     AHeight:=Max(AHeight,ACanvas.TextHeight('Ag')+EZScale(8,DPI));
-    AWidth:=ACanvas.TextWidth(Caption)+EZScale(16,DPI);
+    AWidth:=ACanvas.TextWidth(Caption)+EZScale(26,DPI);
   end
   else
   begin
-    ShortcutText:=ShortCutToText(ShortCut);
-    AHeight:=Max(EZScale(30,DPI),ACanvas.TextHeight('Ag')+EZScale(10,DPI));
-    AWidth:=Max(EZScale(180,DPI),ACanvas.TextWidth(Caption)+ACanvas.TextWidth(ShortcutText)+EZScale(86,DPI));
+    if ShortCut=0 then ShortcutText:='' else ShortcutText:=ShortCutToText(ShortCut);
+    AHeight:=EZRowMetric(ACanvas.TextHeight('Ag'),DPI);
+    AWidth:=Max(EZScale(180,DPI),ACanvas.TextWidth(Caption)+ACanvas.TextWidth(ShortcutText)+EZScale(96,DPI));
     if (M.Images<>nil) then AHeight:=Max(AHeight,M.Images.Height+EZScale(8,DPI));
   end;
   Result:=True;
@@ -134,15 +134,14 @@ begin
   if Result or not ShouldAppsUseDarkMode or (ACanvas=nil) or (Parent=nil) then Exit;
   M:=GetParentMenu; if M=nil then Exit;
   DPI:=Screen.PixelsPerInch;
-  Pad:=EZScale(8,DPI);
+  Pad:=EZScale(12,DPI);
   TopLevel:=(M is Menus.TMainMenu) and (Parent=M.Items);
   Hot:=odSelected in AState;
   Back:=EZPanel;
   ACanvas.Brush.Style:=bsSolid; ACanvas.Brush.Color:=Back; ACanvas.FillRect(ARect);
   if Caption='-' then
   begin
-    ACanvas.Pen.Color:=EZBorder;
-    ACanvas.Line(ARect.Left+Pad,ARect.CenterPoint.Y,ARect.Right-Pad,ARect.CenterPoint.Y);
+    // Separator is represented by whitespace rather than a hard line.
     Exit(True);
   end;
   if Hot then
@@ -160,7 +159,7 @@ begin
   TR:=ARect; Inc(TR.Left,Pad); Dec(TR.Right,Pad);
   if not TopLevel then
   begin
-    IconSpace:=EZScale(25,DPI);
+    IconSpace:=EZScale(30,DPI);
     Mid:=ARect.CenterPoint.Y;
     if Checked then
     begin
@@ -187,7 +186,7 @@ begin
     else if not Bitmap.Empty then
       ACanvas.Draw(TR.Left,Mid-Bitmap.Height div 2,Bitmap);
     Inc(TR.Left,IconSpace);
-    S:=ShortCutToText(ShortCut);
+    if ShortCut=0 then S:='' else S:=ShortCutToText(ShortCut);
     if S<>'' then
     begin
       R:=ARect; Dec(R.Right,2*Pad);
@@ -207,6 +206,7 @@ begin
     end;
   end;
   ACanvas.Font.Color:=Ink; ACanvas.Brush.Style:=bsClear;
+  if TopLevel then TS.Alignment:=taCenter;
   ACanvas.TextRect(TR,TR.Left,TR.Top,Caption,TS);
   Result:=True;
 end;
