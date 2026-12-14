@@ -327,18 +327,29 @@ initialization
 
         if ShouldAppsUseDarkMode() then
         begin
-          ColorSet.CheckboxFillColor:=$e8e8e8;
-          ColorSet.InactiveCheckboxFillColor:=$999999;
-          clBtnFace:=inccolor(ColorSet.TextBackground,8);
+          ColorSet.FontColor:=RGBToColor(232,236,242);
+          ColorSet.TextBackground:=RGBToColor(23,25,29);
+          ColorSet.EditBackground:=RGBToColor(33,36,42);
+          ColorSet.InactiveFontColor:=RGBToColor(145,151,162);
+          ColorSet.ButtonFaceColorDefault:=RGBToColor(42,46,54);
+          ColorSet.ButtonFaceColorHover:=RGBToColor(55,61,72);
+          ColorSet.ButtonFaceColorDown:=RGBToColor(35,51,65);
+          ColorSet.ButtonFaceColorDisabled:=RGBToColor(30,33,39);
+          ColorSet.ButtonBorderColor:=RGBToColor(65,71,82);
+          ColorSet.ButtonBorderColorHover:=RGBToColor(105,200,232);
+          ColorSet.ButtonInactiveBorderColor:=RGBToColor(45,50,59);
+          ColorSet.CheckboxFillColor:=RGBToColor(225,232,240);
+          ColorSet.InactiveCheckboxFillColor:=RGBToColor(120,126,137);
+          clWindowtext:=ColorSet.FontColor;
+          clBtnFace:=ColorSet.EditBackground;
           clBtnText:=ColorSet.FontColor;
-
-          clBtnBorder:=$9b9b9b;
-
-          clWindow:=colorset.TextBackground;
-
+          clBtnBorder:=ColorSet.ButtonBorderColor;
+          clWindow:=ColorSet.TextBackground;
+          clHighlight:=RGBToColor(37,67,91);
           ColorSet.CheckboxCheckMarkColor:=InvertColor(ColorSet.CheckboxFillColor);
           ColorSet.InactiveCheckboxCheckMarkColor:=InvertColor(ColorSet.CheckboxCheckMarkColor);
 
+          currentColorSet:=ColorSet;
           darkmodestring:=' dark';
         end;
       end;

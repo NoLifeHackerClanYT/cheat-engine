@@ -6479,14 +6479,41 @@ begin
   end;
 end;
 
+function EZViewerType(VT: TVariableType; UnicodeText, CodePageText: Boolean): Integer;
+begin
+  case VT of
+    vtByte: Result:=1;
+    vtWord: Result:=2;
+    vtDword: Result:=3;
+    vtQword: Result:=4;
+    vtSingle: Result:=5;
+    vtDouble: Result:=6;
+    vtString:
+      if UnicodeText then Result:=9
+      else if CodePageText then Result:=0 // unknown ANSI codepage: show raw bytes
+      else Result:=8;
+    vtUnicodeString: Result:=9;
+    vtCodePageString: Result:=0;
+    else Result:=0;
+  end;
+end;
+
 procedure TMainForm.Browsethismemoryarrea1Click(Sender: TObject);
 var
   b: dword;
   s: string;
+  VT: TVariableType;
 begin
   if (foundlist3.ItemIndex <> -1) then
   begin
     MemoryBrowser.memoryaddress := foundlist.GetAddress(foundlist3.ItemIndex, b, s);
+    VT:=foundlist.vartype;
+    if VT=vtAll then
+    begin
+      if b<=Ord(High(TVariableType)) then VT:=TVariableType(b)
+      else VT:=vtCustom;
+    end;
+    memorybrowser.hexview.SetViewerType(EZViewerType(VT,foundlist.isUnicode,foundlist.isCodePage));
     memorybrowser.Show;
     memorybrowser.hexview.HighlightMemoryAddress(memorybrowser.memoryaddress);
   end;
@@ -6552,10 +6579,20 @@ var
 
 
 procedure TMainForm.Browsethismemoryregion1Click(Sender: TObject);
+var MR: TMemoryRecord; UnicodeText, CodePageText: Boolean;
 begin
-  if addresslist.selectedrecord <> nil then
+  MR:=addresslist.selectedrecord;
+  if MR<>nil then
   begin
-    memorybrowser.hexview.address := addresslist.selectedrecord.GetRealAddress;
+    UnicodeText:=False;
+    CodePageText:=False;
+    if MR.VarType=vtString then
+    begin
+      UnicodeText:=MR.Extra.stringData.unicode;
+      CodePageText:=MR.Extra.stringData.codepage;
+    end;
+    memorybrowser.hexview.address := MR.GetRealAddress;
+    memorybrowser.hexview.SetViewerType(EZViewerType(MR.VarType,UnicodeText,CodePageText));
     memorybrowser.Show;
     memorybrowser.hexview.HighlightMemoryAddress(memorybrowser.hexview.address);
   end;
@@ -8425,6 +8462,73 @@ end;
 
 
 
+procedure EZModernToolbarIcons(Images: TImageList);
+var B: TBitmap; I, W,H: Integer; Ink, Mask: TColor;
+
+  function X(V: Integer): Integer;
+  begin Result:=Round(V*W/24); end;
+  function Y(V: Integer): Integer;
+  begin Result:=Round(V*H/24); end;
+  procedure L(X1,Y1,X2,Y2: Integer);
+  begin B.Canvas.Line(X(X1),Y(Y1),X(X2),Y(Y2)); end;
+  procedure R(X1,Y1,X2,Y2: Integer);
+  begin B.Canvas.Rectangle(X(X1),Y(Y1),X(X2),Y(Y2)); end;
+
+begin
+  if (Images=nil) or (Images.Count<8) then Exit;
+  W:=Images.Width;
+  H:=Images.Height;
+  if (W<12) or (H<12) then Exit;
+  Mask:=RGBToColor(255,0,255);
+  if ShouldAppsUseDarkMode then Ink:=RGBToColor(205,220,235)
+  else Ink:=RGBToColor(45,65,84);
+  B:=TBitmap.Create;
+  try
+    B.PixelFormat:=pf24bit;
+    B.SetSize(W,H);
+    for I:=0 to 7 do
+    begin
+      if not (I in [0,1,3,4,7]) then Continue;
+      B.Canvas.Brush.Style:=bsSolid;
+      B.Canvas.Brush.Color:=Mask;
+      B.Canvas.FillRect(Rect(0,0,W,H));
+      B.Canvas.Brush.Style:=bsClear;
+      B.Canvas.Pen.Style:=psSolid;
+      B.Canvas.Pen.Width:=Max(1,Round(W/16));
+      B.Canvas.Pen.Color:=Ink;
+      case I of
+        0: begin // clear address list
+          L(5,6,19,6); L(9,4,15,4); L(7,7,8,20);
+          L(8,20,16,20); L(16,20,17,7);
+          L(10,9,10,17); L(14,9,14,17);
+        end;
+        1: begin // add selected scan results
+          L(5,5,12,5); L(5,8,10,8);
+          L(13,9,13,16); L(9,13,13,17); L(13,17,17,13);
+          L(5,20,19,20);
+        end;
+        3: begin // open
+          L(3,18,3,6); L(3,6,9,6); L(9,6,11,8);
+          L(11,8,20,8); L(20,8,20,11);
+          L(3,18,6,11); L(6,11,22,11); L(22,11,19,18); L(19,18,3,18);
+        end;
+        4: begin // save
+          L(5,4,17,4); L(17,4,20,7); L(20,7,20,20);
+          L(20,20,4,20); L(4,20,4,4); L(4,4,5,4);
+          R(8,4,15,10); R(8,14,16,20);
+        end;
+        7: begin // select process
+          R(3,4,21,16); L(12,16,12,20); L(7,20,17,20);
+          L(7,8,10,8); L(7,11,14,11);
+        end;
+      end;
+      Images.ReplaceMasked(I,B,Mask);
+    end;
+  finally
+    B.Free;
+  end;
+end;
+
 procedure TMainForm.FormShow(Sender: TObject);
 
 
@@ -8699,6 +8803,14 @@ begin
 
   SaveButton.Width:=scalex(SaveButton.Width, 96);
   SaveButton.Height:=scaley(SaveButton.Height, 96);
+  EZModernToolbarIcons(mfImageList);
+  Splitter1.Beveled:=False;
+  Panel4.BevelOuter:=bvNone;
+  sbOpenProcess.Flat:=True;
+  LoadButton.Flat:=True;
+  SaveButton.Flat:=True;
+  SpeedButton2.Flat:=True;
+  SpeedButton3.Flat:=True;
 
   SpeedButton2.Width:=scalex(SpeedButton2.Width, 96);
   SpeedButton2.Height:=scaley(SpeedButton2.Height, 96);

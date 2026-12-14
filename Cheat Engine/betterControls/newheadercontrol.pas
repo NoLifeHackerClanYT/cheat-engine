@@ -39,10 +39,10 @@ begin
 
     if r.left>clientwidth-1 then r.left:=clientwidth-1;   //for the last border
 
-    canvas.brush.color:=colorset.TextBackground;
+    canvas.brush.color:=colorset.EditBackground;
     canvas.pen.color:=colorset.ButtonBorderColor;
     canvas.FillRect(r);
-    canvas.Rectangle(r);
+    canvas.Line(r.Left,r.Bottom-1,r.Right,r.Bottom-1);
   end;
 
 end;
@@ -68,19 +68,21 @@ begin
     arect.Right:=section.Right;
 
     case section.State of
-      hsNormal: canvas.brush.color:=colorset.TextBackground;
-      hsHot: canvas.brush.color:=incColor(colorset.TextBackground,16);
-      hsPressed: canvas.brush.color:=incColor(colorset.TextBackground,32);
+      hsNormal: canvas.brush.color:=colorset.EditBackground;
+      hsHot: canvas.brush.color:=colorset.ButtonFaceColorHover;
+      hsPressed: canvas.brush.color:=colorset.ButtonFaceColorDown;
     end;
 
     canvas.pen.color:=colorset.ButtonBorderColor;
     canvas.FillRect(arect);
-    canvas.Rectangle(arect);
-
+    canvas.Line(arect.Left,arect.Bottom-1,arect.Right,arect.Bottom-1);
+    canvas.Line(arect.Right-1,arect.Top+3,arect.Right-1,arect.Bottom-3);
+    canvas.Font.Color:=ColorSet.FontColor;
     ts:=canvas.TextStyle;
     ts.Alignment:=section.Alignment;
     ts.Layout:=tlCenter;
-    canvas.TextRect(arect,arect.left+2,0,section.Text,ts);
+    Inc(arect.Left,5);
+    canvas.TextRect(arect,arect.left,0,section.Text,ts);
 
 
 

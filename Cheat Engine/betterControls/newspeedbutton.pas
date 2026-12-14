@@ -27,15 +27,16 @@ begin
   if ShouldAppsUseDarkMode and darkmode then
   begin
     case FState of
-      bsUp: Canvas.Brush.Color := Color;
-      bsDisabled: Canvas.brush.Color:= Color xor $aaaaaa;
-      bsHot: Canvas.Brush.Color:=incColor(color,15); //or $aaaaaa;
-      bsDown: Canvas.Brush.Color :=incColor(color,32);
+      bsUp: Canvas.Brush.Color:=ColorSet.ButtonFaceColorDefault;
+      bsDisabled: Canvas.Brush.Color:=ColorSet.ButtonFaceColorDisabled;
+      bsHot: Canvas.Brush.Color:=ColorSet.ButtonFaceColorHover;
+      bsDown: Canvas.Brush.Color:=ColorSet.ButtonFaceColorDown;
+      else Canvas.Brush.Color:=ColorSet.ButtonFaceColorDefault;
     end;
 
-    Canvas.FillRect(PaintRect);
-    canvas.pen.color:=color xor $aaaaaa;
-    Canvas.Rectangle(PaintRect);
+    if FState=bsHot then Canvas.Pen.Color:=ColorSet.ButtonBorderColorHover
+    else Canvas.Pen.Color:=ColorSet.ButtonBorderColor;
+    Canvas.RoundRect(PaintRect.Left,PaintRect.Top,PaintRect.Right,PaintRect.Bottom,6,6);
   end
   else
     inherited PaintBackground(paintrect);

@@ -56,6 +56,8 @@ type
 
     fCheckboxSelectedColor: TColor;
     fCheckboxColor: TColor;
+    FHoverNode: TTreeNode;
+    FHoverPoint: TPoint;
     fSelectedBackgroundColor: TColor;
     fSelectedSecondaryBackgroundColor: TColor;
     fExpandSignColor: TColor;
@@ -94,6 +96,8 @@ type
     procedure TreeviewOnExpand(Sender: TObject; Node: TTreeNode; var AllowExpansion: Boolean);
     procedure TreeviewDblClick(Sender: TObject);
     procedure TreeviewMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure TreeviewMouseMove(Sender: TObject; Shift: TShiftState; X,Y: Integer);
+    procedure TreeviewMouseLeave(Sender: TObject);
 
    // procedure TreeviewKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
 
@@ -1966,6 +1970,25 @@ begin
     animationtimer.enabled:=false;
 end;
 
+procedure TAddresslist.TreeviewMouseMove(Sender: TObject; Shift: TShiftState; X,Y: Integer);
+var N: TTreeNode;
+begin
+  N:=Treeview.GetNodeAt(X,Y);
+  if (N<>FHoverNode) or (FHoverPoint.X<>X) then
+  begin
+    FHoverNode:=N;
+    FHoverPoint:=Point(X,Y);
+    Treeview.Invalidate;
+  end;
+end;
+
+procedure TAddresslist.TreeviewMouseLeave(Sender: TObject);
+begin
+  FHoverNode:=nil;
+  FHoverPoint:=Point(-1,-1);
+  Treeview.Invalidate;
+end;
+
 procedure TAddresslist.AdvancedCustomDrawItem(Sender: TCustomTreeView; Node: TTreeNode; State: TCustomDrawState; Stage: TCustomDrawStage; var PaintImages, DefaultDraw: Boolean);
 var
   textrect: trect;
@@ -1998,6 +2021,10 @@ var
   tempstring: string;
 
   c: Tcolor;
+  IconRect: TRect;
+  IconColor, IconBackground, RowColor: TColor;
+  HalfIcon: Integer;
+  Hot: Boolean;
 begin
   //multiselect implementation
 
@@ -2019,7 +2046,9 @@ begin
     memrec:=TMemoryRecord(Node.data);
 
 
-    sender.Canvas.Brush.color:=sender.Color;
+    RowColor:=sender.Color;
+    if ShouldAppsUseDarkMode and (node.AbsoluteIndex mod 2=1) then RowColor:=RGBToColor(33,36,42);
+    sender.Canvas.Brush.color:=RowColor;
     fulltextline.left:=0;
     sender.Canvas.FillRect(fulltextline); //whipe the original text
 
@@ -2050,19 +2079,16 @@ begin
       else
         sender.Canvas.Brush.Color:=ColorToRGB(SelectedSecondaryBackgroundColor); //clActiveCaption;
 
-      oldpenmode:=sender.Canvas.Pen.Mode;
-      sender.Canvas.Pen.Mode:=pmMask;
-      sender.canvas.pen.color:=sender.Canvas.Brush.Color;
-
-      sender.Canvas.Rectangle(linerect);
-      sender.Canvas.Pen.Mode:=oldpenmode;
+      RowColor:=sender.Canvas.Brush.Color;
+      sender.Canvas.FillRect(fulltextline);
     end;
 
 
     if memrec.isSelected then
     begin
       sender.canvas.pen.color:=clWindowtext;
-      sender.Canvas.Font.Color:=INVERTCOLOR(ColorToRGB(SelectedBackgroundColor));//  InvertColor(memrec.Color)
+      if ShouldAppsUseDarkMode then sender.Canvas.Font.Color:=RGBToColor(236,240,246)
+      else sender.Canvas.Font.Color:=INVERTCOLOR(ColorToRGB(SelectedBackgroundColor));
     end
     else
     begin
@@ -2132,70 +2158,59 @@ begin
 
     if not memrec.AsyncProcessing then
     begin
-
-
-
-
-      sender.canvas.pen.color:=oldpencolor;
-
-      if memrec.Active then //draw a check
+      IconRect:=checkbox;
+      InflateRect(IconRect,-1,-1);
+      cx:=(IconRect.Left+IconRect.Right) div 2;
+      cy:=(IconRect.Top+IconRect.Bottom) div 2;
+      HalfIcon:=Max(2,Min(IconRect.Right-IconRect.Left,IconRect.Bottom-IconRect.Top) div 3);
+      Hot:=(FHoverNode=Node) and (FHoverPoint.X>=checkbox.Left) and
+        (FHoverPoint.X<=checkbox.Right);
+      if memrec.Active then
       begin
-        oldpencolor:=sender.canvas.pen.color;
-
-        if memrec.isSelected then
-          sender.canvas.pen.color:=checkboxActiveSelectedColor
-        else
-          sender.canvas.pen.color:=checkboxActiveColor;
-
-
-
-
-   {
-        //default: this is good
-        sender.canvas.Line(checkbox.left+1,checkbox.Top+1, checkbox.Right-1,checkbox.bottom-1);
-        sender.canvas.line(checkbox.left+1,checkbox.bottom-2, checkbox.right-1,checkbox.top);  }
-
-        sender.canvas.Line(checkbox.left,checkbox.Top, checkbox.Right-1,checkbox.bottom-1);
-        sender.canvas.line(checkbox.left,checkbox.bottom-1, checkbox.right-1,checkbox.top);
-
-        sender.canvas.pen.color:=oldpencolor;
-
-
-        if (not memrec.isGroupHeader) and (memrec.VarType<>vtAutoAssembler) then
+        IconColor:=RGBToColor(125,211,252);
+        IconBackground:=RGBToColor(36,63,86);
+      end
+      else
+      begin
+        IconColor:=RGBToColor(134,239,172);
+        IconBackground:=RGBToColor(38,59,48);
+      end;
+      if Hot then IconBackground:=incColor(IconBackground,18);
+      sender.Canvas.Brush.Color:=IconBackground;
+      sender.Canvas.Pen.Color:=IconBackground;
+      sender.Canvas.RoundRect(IconRect.Left,IconRect.Top,IconRect.Right,IconRect.Bottom,5,5);
+      sender.Canvas.Pen.Color:=IconColor;
+      sender.Canvas.Brush.Color:=IconColor;
+      sender.Canvas.Pen.Width:=1;
+      if not memrec.Active then
+        sender.Canvas.Polygon([Point(cx-HalfIcon div 2,cy-HalfIcon),
+          Point(cx+HalfIcon,cy),Point(cx-HalfIcon div 2,cy+HalfIcon)])
+      else if memrec.isGroupHeader or (memrec.VarType=vtAutoAssembler) then
+        sender.Canvas.Rectangle(cx-HalfIcon+1,cy-HalfIcon+1,cx+HalfIcon,cy+HalfIcon)
+      else
+      begin
+        sender.Canvas.Line(cx-HalfIcon,cy,cx+HalfIcon+1,cy);
+        sender.Canvas.Line(cx,cy-HalfIcon,cx,cy+HalfIcon+1);
+        sender.Canvas.Line(cx-HalfIcon+1,cy-HalfIcon+1,cx+HalfIcon,cy+HalfIcon);
+        sender.Canvas.Line(cx-HalfIcon+1,cy+HalfIcon-1,cx+HalfIcon,cy-HalfIcon);
+        if memrec.allowIncrease or memrec.allowDecrease then
         begin
-          //draw the arrow up/down, unless it's a group or auto assembler type
+          t:=checkbox.Right+5;
+          sender.Canvas.Line(t,checkbox.Top+2,t,checkbox.Bottom-1);
           if memrec.allowIncrease then
           begin
-            sender.Canvas.Pen.Color:=increaseArrowColor; //clGreen
-            sender.canvas.line(checkbox.right+5, checkbox.bottom-1, checkbox.right+5,checkbox.top+1);
-            sender.canvas.line(checkbox.right+5,checkbox.top+1,checkbox.Right+5-4,checkbox.top+1+4);
-            sender.canvas.line(checkbox.right+5,checkbox.top+1,checkbox.Right+5+4,checkbox.top+1+4);
-            sender.canvas.pen.color:=oldpencolor;
-          end;
-
-          if memrec.allowDecrease then
+            sender.Canvas.Line(t,checkbox.Top+2,t-3,checkbox.Top+5);
+            sender.Canvas.Line(t,checkbox.Top+2,t+3,checkbox.Top+5);
+          end
+          else
           begin
-            sender.Canvas.Pen.Color:=decreaseArrowColor; //clRed;
-            sender.canvas.line(checkbox.right+5, checkbox.bottom-1, checkbox.right+5,checkbox.top+1);
-            sender.canvas.line(checkbox.right+5,checkbox.bottom-1,checkbox.Right+5-4,checkbox.bottom-1-4);
-            sender.canvas.line(checkbox.right+5,checkbox.bottom-1,checkbox.Right+5+4,checkbox.bottom-1-4);
-            sender.canvas.pen.color:=oldpencolor;
+            sender.Canvas.Line(t,checkbox.Bottom-2,t-3,checkbox.Bottom-5);
+            sender.Canvas.Line(t,checkbox.Bottom-2,t+3,checkbox.Bottom-5);
           end;
         end;
-
       end;
-
-      //draw the rectangle over the cross
-      if memrec.isSelected then
-        sender.canvas.pen.color:=checkboxSelectedColor
-      else
-        sender.canvas.pen.color:=checkboxColor;
-
-
-      sender.Canvas.Brush.Style:=bsClear;
-      sender.Canvas.Rectangle(checkbox);
-      sender.Canvas.Brush.Style:=bsSolid;
-
+      sender.Canvas.Pen.Color:=oldpencolor;
+      sender.Canvas.Brush.Color:=RowColor;
     end
     else
     begin
@@ -2435,6 +2450,8 @@ begin
   treeview.OnExpanding:=TreeviewOnExpand;
 
   treeview.OnMouseDown:=TreeviewMouseDown;
+  treeview.OnMouseMove:=TreeviewMouseMove;
+  treeview.OnMouseLeave:=TreeviewMouseLeave;
   treeview.OnDblClick:=TreeviewDblClick;
 
   //treeview.Options:=treeview.Options+[tvoAllowMultiselect];    Horribly broken
@@ -2456,8 +2473,8 @@ begin
   with header.Sections.Add do
   begin
     Text:=rsActive;
-    Width:=40;
-    MinWidth:=5;
+    Width:=48;
+    MinWidth:=28;
   end;
 
   with header.Sections.Add do
@@ -2522,6 +2539,13 @@ begin
   expandSignColor:=clWindowText;
   increaseArrowColor:=clGreen;
   decreaseArrowColor:=clRed;
+  if ShouldAppsUseDarkMode then
+  begin
+    SelectedBackgroundColor:=RGBToColor(37,67,91);
+    SelectedSecondaryBackgroundColor:=RGBToColor(41,49,60);
+    increaseArrowColor:=RGBToColor(125,211,252);
+    decreaseArrowColor:=RGBToColor(125,211,252);
+  end;
 
 
 end;

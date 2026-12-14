@@ -34,7 +34,7 @@ begin
     AllowDarkModeForWindow(handle,1);
 
 
-    color:=$242424;
+    color:=ColorSet.TextBackground;
     if font.color=clDefault then
       font.color:=colorset.FontColor;
 
@@ -42,7 +42,10 @@ begin
     if InitDwmLibrary then
     begin
       ldark:=1;
-      DwmSetWindowAttribute(handle, 19, @Ldark, sizeof(Ldark));
+      if DwmSetWindowAttribute(handle, 20, @Ldark, sizeof(Ldark))<>0 then
+        DwmSetWindowAttribute(handle, 19, @Ldark, sizeof(Ldark));
+      ldark:=2; // Round corners on Windows 11; older versions ignore this.
+      DwmSetWindowAttribute(handle, 33, @Ldark, sizeof(Ldark));
     end;
   end;
 end;
@@ -55,13 +58,16 @@ begin
   begin
     AllowDarkModeForWindow(handle,1);
 
-    color:=$242424;
+    color:=ColorSet.TextBackground;
     font.color:=colorset.FontColor;
     if InitDwmLibrary then
     begin
       ldark:=1;
 
-      DwmSetWindowAttribute(handle, 20, @Ldark, sizeof(Ldark));
+      if DwmSetWindowAttribute(handle, 20, @Ldark, sizeof(Ldark))<>0 then
+        DwmSetWindowAttribute(handle, 19, @Ldark, sizeof(Ldark));
+      ldark:=2; // Round corners on Windows 11; older versions ignore this.
+      DwmSetWindowAttribute(handle, 33, @Ldark, sizeof(Ldark));
     end;
   end;
 end;

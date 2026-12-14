@@ -33,7 +33,8 @@ begin
       SetWindowTheme(handle, 'CFD', nil);
 
       //font.color:=ColorSet.FontColor;
-      color:=ColorSet.TextBackground;
+      color:=ColorSet.EditBackground;
+      font.color:=ColorSet.FontColor;
     end;
 
   end;

@@ -234,6 +234,7 @@ type
     procedure UnlockRowsize;
     procedure EnableMultiTypeView;
     procedure HighlightMemoryAddress(AAddress: PtrUInt);
+    procedure SetViewerType(AIndex: Integer);
     function MultiTypeSelectedAddresses: TEZSelectedAddresses;
     procedure CopySelectionToClipboard;
     procedure GetSelectionRange(var start: ptruint; var stop: ptruint);
@@ -1957,6 +1958,7 @@ type
     FStepCombo: TComboBox;
     FTypes: array[0..10] of TCheckBox;
     FHighlightTimer: TTimer;
+    FChangingTypes: Boolean;
     FHighlightAddress: PtrUInt;
     FHighlightUntil: QWord;
     FHighlightHandle: THandle;
@@ -2840,6 +2842,7 @@ end;
 
 procedure TEZMultiTypeView.ColumnsChanged(Sender: TObject);
 begin
+  if FChangingTypes then Exit;
   RefreshRows(nil);
 end;
 
@@ -2955,6 +2958,22 @@ begin
   finally
     FRefreshing:=False;
   end;
+end;
+
+procedure THexView.SetViewerType(AIndex: Integer);
+var V: TEZMultiTypeView; I: Integer;
+begin
+  if FMultiTypePanel=nil then Exit;
+  V:=TEZMultiTypeView(FMultiTypePanel);
+  if (AIndex<Low(V.FTypes)) or (AIndex>High(V.FTypes)) then Exit;
+  V.FChangingTypes:=True;
+  try
+    for I:=Low(V.FTypes) to High(V.FTypes) do
+      V.FTypes[I].Checked:=I=AIndex;
+  finally
+    V.FChangingTypes:=False;
+  end;
+  V.RefreshRows(nil);
 end;
 
 procedure THexView.HighlightMemoryAddress(AAddress: PtrUInt);
