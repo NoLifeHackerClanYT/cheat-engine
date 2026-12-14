@@ -1919,13 +1919,13 @@ end;
 
 function TAddresslist.BaseRowHeight: Integer;
 begin
-  Result:=Max(EZScale(32,Screen.PixelsPerInch),Treeview.Font.GetTextHeight('Ag')+14);
+  Result:=Max(EZScale(26,Screen.PixelsPerInch),Treeview.Font.GetTextHeight('Ag')+8);
 end;
 
 function TAddresslist.PreviewSlotWidth(Index: Integer): Integer;
-const Widths: array[0..10] of Integer=(115,62,80,150,240,200,260,260,260,260,260);
+const Widths: array[0..10] of Integer=(94,48,64,120,190,154,210,220,220,220,220);
 begin
-  if Index<0 then Result:=EZScale(280,Screen.PixelsPerInch)
+  if Index<0 then Result:=EZScale(225,Screen.PixelsPerInch)
   else Result:=EZScale(Widths[Index],Screen.PixelsPerInch);
 end;
 
@@ -1958,31 +1958,46 @@ begin
 end;
 
 procedure TAddresslist.UpdatePreviewLayout;
-var I, Width, X, W, Lines, LineHeight, NewHeight: Integer;
+var I, P, Width, X, W, Lines, MaxLines, LineHeight, NewHeight: Integer;
     F: TFont;
+    Present: array[-1..10] of Boolean;
+    MR: TMemoryRecord;
 begin
   if not FFilterReady or FUpdatingRows or (Treeview=nil) or (Header=nil) then Exit;
   if Header.Sections.Count<5 then Exit;
   FUpdatingRows:=True;
   try
-    Width:=Max(1,Treeview.ClientWidth-Header.Sections[4].Left-8);
+    Width:=Max(1,Min(Header.Sections[4].Right,Treeview.ClientWidth-4)-Header.Sections[4].Left-4);
     F:=TFont.Create;
     try
       F.Assign(Treeview.Font);
-      F.Size:=Max(EZValueFontSize,F.Size+2);
+      F.Size:=Max(11,F.Size+1);
       F.Style:=F.Style-[fsBold];
-      LineHeight:=Max(EZScale(22,Screen.PixelsPerInch),F.GetTextHeight('Ag')+3);
+      LineHeight:=Max(EZScale(18,Screen.PixelsPerInch),F.GetTextHeight('Ag')+2);
     finally F.Free; end;
-    X:=Min(Width,PreviewSlotWidth(-1));
-    Lines:=1;
-    for I:=Low(FTypeChecks) to High(FTypeChecks) do
-      if FTypeChecks[I].Checked then
+    FillChar(Present,SizeOf(Present),0);
+    for I:=0 to Count-1 do
+    begin
+      MR:=MemRecItems[I];
+      if (MR<>nil) and (MR.VarType<>vtAutoAssembler) and
+         (not MR.IsGroupHeader or MR.IsAddressGroupHeader) then
+        Present[PreviewIndex(MR)]:=True;
+    end;
+    MaxLines:=1;
+    for P:=-1 to 10 do
+      if Present[P] then
       begin
-        W:=Min(Width,PreviewSlotWidth(I));
-        if X+W>Width then begin Inc(Lines); X:=0; end;
-        Inc(X,W);
+        X:=Min(Width,PreviewSlotWidth(P)); Lines:=1;
+        for I:=Low(FTypeChecks) to High(FTypeChecks) do
+          if FTypeChecks[I].Checked and (I<>P) then
+          begin
+            W:=Min(Width,PreviewSlotWidth(I));
+            if X+W>Width then begin Inc(Lines); X:=0; end;
+            Inc(X,W);
+          end;
+        MaxLines:=Max(MaxLines,Lines);
       end;
-    NewHeight:=Max(BaseRowHeight,Lines*LineHeight+8);
+    NewHeight:=Max(BaseRowHeight,MaxLines*LineHeight+6);
     if Treeview.DefaultItemHeight<>NewHeight then Treeview.DefaultItemHeight:=NewHeight;
   finally FUpdatingRows:=False; end;
 end;
@@ -1996,7 +2011,7 @@ var B: TEZMemoryBytes; Valid: TEZValidBytes;
   procedure Token(const Value: string; Kind: TEZValueKind; Slot: Integer; Main: Boolean);
   var T: string; TR: TRect; N,Pad: Integer;
   begin
-    W:=Min(RightEdge-R.Left,Min(PreviewSlotWidth(Slot),C.TextWidth(Value)+16));
+    W:=Min(RightEdge-R.Left,Min(PreviewSlotWidth(Slot),C.TextWidth(Value)+12));
     if W<=0 then Exit;
     if (X>R.Left) and (X+W>RightEdge) then begin X:=R.Left; Inc(Y,LineHeight); end;
     if Y+LineHeight>R.Bottom then Exit;
@@ -2026,12 +2041,12 @@ begin
   OldFontSize:=C.Font.Size; OldStyle:=C.Font.Style; OldColor:=C.Font.Color;
   OldBrush:=C.Brush.Style;
   try
-    C.Font.Size:=Max(EZValueFontSize,OldFontSize+2);
+    C.Font.Size:=Max(11,OldFontSize+1);
     C.Font.Style:=OldStyle-[fsBold];
     TS:=C.TextStyle; TS.Clipping:=True; TS.Opaque:=False;
     TS.Layout:=tlTop; TS.Alignment:=taLeftJustify; TS.Wordbreak:=False;
-    LineHeight:=Max(EZScale(22,Screen.PixelsPerInch),C.TextHeight('Ag')+3);
-    X:=R.Left; Y:=R.Top+4; RightEdge:=R.Right;
+    LineHeight:=Max(EZScale(18,Screen.PixelsPerInch),C.TextHeight('Ag')+2);
+    X:=R.Left; Y:=R.Top+3; RightEdge:=R.Right;
     Primary:=PreviewIndex(MR);
     PrimaryText:=MR.DisplayValue;
     if Primary>=0 then
@@ -2039,7 +2054,7 @@ begin
       if Primary<=6 then PrimaryText:=PrimaryText+EZAddressPreviewSuffix[Primary]
       else PrimaryText:=EZAddressPreviewNames[Primary]+': '+PrimaryText;
     end;
-    Token(PrimaryText,EZKindForType(MR.VarType),-1,True);
+    Token(PrimaryText,EZKindForType(MR.VarType),Primary,True);
     if not FFilterReady then Exit;
     ReadCount:=8;
     for I:=7 to High(FTypeChecks) do
@@ -2691,9 +2706,9 @@ begin
 
   treeview.Options:=treeview.options-[tvoAutoItemHeight];
   treeview.Font.Name:='Segoe UI';
-  treeview.Font.Size:=11;
+  treeview.Font.Size:=10;
   treeview.ParentFont:=False;
-  treeview.DefaultItemHeight:=Max(32,treeview.Font.GetTextHeight('Ag')+14);
+  treeview.DefaultItemHeight:=BaseRowHeight;
 
 
 

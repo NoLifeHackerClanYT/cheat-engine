@@ -29,7 +29,7 @@ type
   end;
 
 implementation
-uses betterControls, forms, LCLType, LCLProc, Math, EZTheme;
+uses betterControls, forms, LCLType, LCLProc, Math, EZTheme, EZIcons, EZUIBridge;
 
 procedure TNewMainMenu.firstshow(sender: TObject);
 var M: HMENU; MI: windows.MENUINFO;
@@ -89,9 +89,46 @@ begin
   Result:=True;
 end;
 
+function EZMenuGlyph(const Name: string; out ID: TEZIconID): Boolean;
+var N: string;
+begin
+  N:=LowerCase(Name);
+  Result:=True;
+  case N of
+    'deletethisrecord1','removeselectedaddresses1','mideletesavedscanresults','mideletecustomtype': ID:=eziDelete;
+    'change1','description1','address1','type1','value1','michangevalue','changescript1','mieditcustomtype','mirenametab': ID:=eziEdit;
+    'miundovalue','michangevalueback': ID:=eziUndo;
+    'browsethismemoryregion1','browsethismemoryarrea1': ID:=eziMemory;
+    'midisassemble','browsethismemoryregioninthedisassembler1': ID:=eziDisassemble;
+    'michangecolor','mifoundlistpreferences','settings1','migroupconfig','misetdropdownoptions': ID:=eziSettings;
+    'freezealladdresses2': ID:=eziFreeze;
+    'mifreezepositive': ID:=eziFreezeUp;
+    'mifreezenegative': ID:=eziFreezeDown;
+    'migeneratepointermap','pointerscanforthisaddress1': ID:=eziPointer;
+    'findoutwhataccessesthisaddress1','setbreakpoint1','miflfindwhataccesses','miflfindwhatwrites': ID:=eziDebug;
+    'forcerechecksymbols1','miresyncformswithlua': ID:=eziRefresh;
+    'cut1','cut2': ID:=eziCut;
+    'copy1','copy2','copyselectedaddresses1': ID:=eziCopy;
+    'paste1','paste2': ID:=eziPaste;
+    'creategroup': ID:=eziGroup;
+    'miaddaddress': ID:=eziAddAddress;
+    'selectallitems1': ID:=eziSelectAll;
+    'miopenfile','load1','miloadrecent': ID:=eziOpen;
+    'misavefile','misave','save1','misavescanresults': ID:=eziSave;
+    'openprocess1','createprocess1': ID:=eziProcess;
+    'mishowluascript','micreateluaform','midefinenewcustomtypelua': ID:=eziCode;
+    'minetwork': ID:=eziNetwork;
+    'helpindex1','miluadocumentation','mitutorial','mitutorial64': ID:=eziHelp;
+    'miabout': ID:=eziInfo;
+    'miclosetab': ID:=eziClose;
+    else Result:=False;
+  end;
+end;
+
 function TNewMenuItem.DoDrawItem(ACanvas: TCanvas; ARect: TRect; AState: TOwnerDrawState): Boolean;
 var M: Menus.TMenu; R,TR: TRect; TS: TTextStyle; TopLevel,Hot: Boolean;
     Ink,Back: TColor; DPI,Pad,IconSpace,Mid,ArrowX: Integer; S: string;
+    ID: TEZIconID;
 begin
   Result:=inherited DoDrawItem(ACanvas,ARect,AState);
   if Result or not ShouldAppsUseDarkMode or (ACanvas=nil) or (Parent=nil) then Exit;
@@ -139,6 +176,11 @@ begin
         ACanvas.Line(TR.Left+5,Mid+4,TR.Left+13,Mid-5);
       end;
       ACanvas.Pen.Width:=1;
+    end
+    else if EZMenuGlyph(Name,ID) and EZTryPaintIcon(ACanvas,ID,
+      Rect(TR.Left,Mid-EZScale(9,DPI),TR.Left+EZScale(18,DPI),Mid+EZScale(9,DPI)),Ink,DPI) then
+    begin
+      // Matching atlas glyph painted; action and menu state remain unchanged.
     end
     else if (M.Images<>nil) and (ImageIndex>=0) and (ImageIndex<M.Images.Count) then
       M.Images.Draw(ACanvas,TR.Left,Mid-M.Images.Height div 2,ImageIndex,Enabled)

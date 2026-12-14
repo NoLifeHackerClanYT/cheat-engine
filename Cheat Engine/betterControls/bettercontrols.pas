@@ -94,6 +94,7 @@ var
 
 
   procedure ApplyModernCorners(Control: TWinControl; Radius: Integer=6);
+  procedure EZPaintNativeFrame(Control: TWinControl; Focused: Boolean=False);
   procedure EZPaintRounded(C: TCanvas; const R: TRect; Radius: Integer; Face,Border: TColor);
   procedure registerDarkModeHintHandler;
   procedure registerDarkModeFormAddHandler;
@@ -139,6 +140,40 @@ begin
     FreeAndNil(EZSharedRenderer);
   if EZSharedRenderer=nil then EZSharedRenderer:=EZCreateRenderer(Screen.PixelsPerInch,True);
   EZSharedRenderer.Rounded(C,R,Radius,Face,Border);
+end;
+
+procedure EZPaintNativeFrame(Control: TWinControl; Focused: Boolean);
+var Wnd: HWND; DC: HDC; R: TRect; B: HBRUSH; Style, ExStyle: PtrInt; Ink: TColor;
+begin
+  if (Control=nil) or not ShouldAppsUseDarkMode or not Control.HandleAllocated then Exit;
+  if csDestroying in Control.ComponentState then Exit;
+  Wnd:=Control.Handle;
+  Style:=GetWindowLongPtr(Wnd,GWL_STYLE);
+  ExStyle:=GetWindowLongPtr(Wnd,GWL_EXSTYLE);
+  if ((Style and WS_BORDER)=0) and
+     ((ExStyle and (WS_EX_CLIENTEDGE or WS_EX_STATICEDGE or WS_EX_WINDOWEDGE))=0) then Exit;
+  if not GetWindowRect(Wnd,R) then Exit;
+  R.Right:=R.Right-R.Left; R.Bottom:=R.Bottom-R.Top; R.Left:=0; R.Top:=0;
+  if (R.Right<4) or (R.Bottom<4) then Exit;
+  Ink:=ColorSet.ButtonBorderColor;
+  if Focused and Control.Enabled then Ink:=ColorSet.ButtonBorderColorHover;
+  DC:=GetWindowDC(Wnd);
+  if DC=0 then Exit;
+  B:=CreateSolidBrush(ColorToRGB(Ink));
+  try
+    if B<>0 then
+    begin
+      Windows.FrameRect(DC,R,B);
+      if (ExStyle and WS_EX_CLIENTEDGE)<>0 then
+      begin
+        InflateRect(R,-1,-1);
+        Windows.FrameRect(DC,R,B);
+      end;
+    end;
+  finally
+    if B<>0 then DeleteObject(B);
+    ReleaseDC(Wnd,DC);
+  end;
 end;
 
 procedure ApplyModernCorners(Control: TWinControl; Radius: Integer);

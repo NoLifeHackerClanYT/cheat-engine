@@ -42,8 +42,8 @@ begin
     c.FillRect(dis^.rcItem);
     if (dis^.itemState and ODS_SELECTED)<>0 then
     begin
-      c.Pen.Color:=ColorSet.ButtonBorderColorHover;
-      c.Line(dis^.rcItem.Left+3,dis^.rcItem.Bottom-2,dis^.rcItem.Right-3,dis^.rcItem.Bottom-2);
+      EZPaintRounded(c,Rect(dis^.rcItem.Left+2,dis^.rcItem.Top+2,
+        dis^.rcItem.Right-2,dis^.rcItem.Bottom-2),4,ColorSet.ButtonFaceColorDown,ColorSet.ButtonBorderColorHover);
     end;
 
     c.Font.color:=ColorSet.FontColor; //clWindowText;
@@ -54,6 +54,7 @@ begin
     if o is TTabSheet then
       c.TextRect(dis^.rcItem, 0,0,ttabsheet(o).Caption,ts);
 
+    c.Handle:=0;
     c.free;
 
   end;

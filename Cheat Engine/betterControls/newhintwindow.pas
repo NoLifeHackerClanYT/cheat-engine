@@ -23,8 +23,16 @@ uses bettercontrols;
 constructor TNewHintwindow.Create(AOwner: TComponent);
 begin
   inherited create(AOwner);
-  Color := clWindow;
-  font.color:=clWindowtext;
+  if ShouldAppsUseDarkMode then
+  begin
+    Color:=ColorSet.EditBackground;
+    Font.Color:=ColorSet.FontColor;
+  end
+  else
+  begin
+    Color:=clWindow;
+    Font.Color:=clWindowText;
+  end;
 end;
 
 end.

@@ -17,6 +17,7 @@ type
     procedure CreateBrush; override;
     procedure Resize; override;
     procedure ChildHandlesCreated; override;
+    procedure WndProc(var TheMessage: TLMessage); override;
     procedure WMPaint(var Msg: TLMPaint); message LM_PAINT;
     procedure PaintWindow(DC: HDC); override;
     procedure MouseEnter; override;
@@ -98,6 +99,13 @@ procedure TNewComboBox.Resize;
 begin
   inherited Resize;
   ApplyModernCorners(Self,6);
+end;
+
+procedure TNewComboBox.WndProc(var TheMessage: TLMessage);
+begin
+  inherited WndProc(TheMessage);
+  if TheMessage.Msg=WM_NCPAINT then
+    EZPaintNativeFrame(Self,Focused);
 end;
 
 procedure TNewComboBox.ChildHandlesCreated;

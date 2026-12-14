@@ -5,13 +5,14 @@ unit newScrollBox;
 interface
 
 uses
-  jwawindows, windows, Classes, SysUtils, Controls, StdCtrls, Forms;
+  jwawindows, windows, Classes, SysUtils, Controls, StdCtrls, Forms, LMessages;
 
 type
   TNewScrollBox=class(TScrollBox)
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure WndProc(var TheMessage: TLMessage); override;
   public
   end;
 
@@ -20,6 +21,13 @@ implementation
 
 uses betterControls, Graphics;
 
+
+procedure TNewScrollBox.WndProc(var TheMessage: TLMessage);
+begin
+  inherited WndProc(TheMessage);
+  if TheMessage.Msg=WM_NCPAINT then
+    EZPaintNativeFrame(Self,Focused);
+end;
 
 procedure TNewScrollBox.ChildHandlesCreated;
 begin

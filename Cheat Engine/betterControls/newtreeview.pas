@@ -5,13 +5,14 @@ unit newTreeView; //for some reason parentfont does not work
 interface
 
 uses
-  jwawindows, windows, Classes, SysUtils, Controls, StdCtrls,  ComCtrls, CommCtrl;
+  jwawindows, windows, Classes, SysUtils, Controls, StdCtrls,  ComCtrls, CommCtrl, LMessages;
 
 type
   TNewTreeView=class(TTreeView)
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure WndProc(var TheMessage: TLMessage); override;
     procedure Resize; override;
   public
   end;
@@ -25,6 +26,13 @@ procedure TNewTreeView.Resize;
 begin
   inherited Resize;
   if BorderStyle<>bsNone then ApplyModernCorners(Self,6);
+end;
+
+procedure TNewTreeView.WndProc(var TheMessage: TLMessage);
+begin
+  inherited WndProc(TheMessage);
+  if TheMessage.Msg=WM_NCPAINT then
+    EZPaintNativeFrame(Self,Focused);
 end;
 
 procedure TNewTreeView.ChildHandlesCreated;

@@ -13,6 +13,7 @@ type
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure WndProc(var TheMessage: TLMessage); override;
     procedure Resize; override;
 
   public
@@ -27,6 +28,13 @@ procedure TNewMemo.Resize;
 begin
   inherited Resize;
   ApplyModernCorners(Self,6);
+end;
+
+procedure TNewMemo.WndProc(var TheMessage: TLMessage);
+begin
+  inherited WndProc(TheMessage);
+  if TheMessage.Msg=WM_NCPAINT then
+    EZPaintNativeFrame(Self,Focused);
 end;
 
 procedure TNewMemo.ChildHandlesCreated;

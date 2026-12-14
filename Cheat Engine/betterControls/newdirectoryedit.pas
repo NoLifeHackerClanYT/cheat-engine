@@ -5,13 +5,14 @@ unit newDirectoryEdit;
 interface
 
 uses
-  jwawindows, windows, Classes, SysUtils, Controls, StdCtrls,EditBtn;
+  jwawindows, windows, Classes, SysUtils, Controls, StdCtrls,EditBtn, LMessages;
 
 type
   TNewDirectoryEdit=class(TDirectoryEdit)
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure WndProc(var TheMessage: TLMessage); override;
     procedure Resize; override;
   public
   end;
@@ -26,6 +27,13 @@ procedure TNewDirectoryEdit.Resize;
 begin
   inherited Resize;
   ApplyModernCorners(Self,6);
+end;
+
+procedure TNewDirectoryEdit.WndProc(var TheMessage: TLMessage);
+begin
+  inherited WndProc(TheMessage);
+  if TheMessage.Msg=WM_NCPAINT then
+    EZPaintNativeFrame(Self,Focused);
 end;
 
 procedure TNewDirectoryEdit.ChildHandlesCreated;

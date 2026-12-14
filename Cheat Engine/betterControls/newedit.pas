@@ -5,13 +5,14 @@ unit newEdit;
 interface
 
 uses
-  jwawindows, windows, Classes, SysUtils, Controls, StdCtrls;
+  jwawindows, windows, Classes, SysUtils, Controls, StdCtrls, LMessages;
 
 type
   TNewEdit=class(TEdit)
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure WndProc(var TheMessage: TLMessage); override;
     procedure Resize; override;
   public
   end;
@@ -26,6 +27,13 @@ procedure TNewEdit.Resize;
 begin
   inherited Resize;
   ApplyModernCorners(Self,6);
+end;
+
+procedure TNewEdit.WndProc(var TheMessage: TLMessage);
+begin
+  inherited WndProc(TheMessage);
+  if TheMessage.Msg=WM_NCPAINT then
+    EZPaintNativeFrame(Self,Focused);
 end;
 
 procedure TNewEdit.ChildHandlesCreated;

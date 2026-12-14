@@ -41,6 +41,7 @@ type
     procedure pp(var msg: TMessage); message WM_NOTIFY;
   protected
     procedure ChildHandlesCreated; override;
+    procedure WndProc(var TheMessage: TLMessage); override;
     procedure Resize; override;
     function CustomDraw(const ARect: TRect; AStage: TCustomDrawStage): Boolean;  override;
     function CustomDrawItem(AItem: TListItem; AState: TCustomDrawState; AStage: TCustomDrawStage): Boolean; override;
@@ -63,7 +64,7 @@ var h: tHandle;
 begin
   inherited SetParent(newparent);
 
-  if (parent<>nil) and (viewstyle=vsReport) and (not (csReadingState in ControlState)) then
+  if (parent<>nil) and HandleAllocated and (viewstyle=vsReport) and (not (csReadingState in ControlState)) then
   begin
     h:=ListView_GetHeader(handle);
     if (h<>0) and (h<>INVALID_HANDLE_VALUE) then
@@ -89,7 +90,7 @@ begin
   begin
     cs:=ControlState;
 
-    if (parent<>nil) and (olds<>style) and (style=vsReport) and (not (csReadingState in cs)) then
+    if (parent<>nil) and HandleAllocated and (olds<>style) and (style=vsReport) and (not (csReadingState in cs)) then
     begin
       h:=ListView_GetHeader(handle);
       if (h<>0) and (h<>INVALID_HANDLE_VALUE) then
@@ -136,6 +137,13 @@ procedure TNewListView.Resize;
 begin
   inherited Resize;
   ApplyModernCorners(Self,6);
+end;
+
+procedure TNewListView.WndProc(var TheMessage: TLMessage);
+begin
+  inherited WndProc(TheMessage);
+  if TheMessage.Msg=WM_NCPAINT then
+    EZPaintNativeFrame(Self,Focused);
 end;
 
 procedure TNewListView.ChildHandlesCreated;
@@ -188,7 +196,7 @@ var
 begin
 
     p1:=LPNMHDR(msg.lparam);
-    if p1^.code=UINT(NM_CUSTOMDRAW) then
+    if (p1<>nil) and (p1^.code=UINT(NM_CUSTOMDRAW)) then
     begin
       p2:=LPNMCUSTOMDRAW(msg.lParam);
 
@@ -203,7 +211,7 @@ begin
           if (columnid>=0) and (columnid<columncount) and (column[columnid].tag<>0) then
             c:=column[columnid].tag
           else
-            c:=clWindowtext;
+            c:=ColorToRGB(ColorSet.FontColor);
 
 
           SetTextColor(p2^.hdc, c);
