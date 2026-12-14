@@ -99,7 +99,7 @@ begin
 
     //c.pen.color:=clBlue;
     c.Pen.Color:=ColorSet.ButtonBorderColor;
-    c.RoundRect(0,0,ClientWidth,ClientHeight,7,7);
+    EZPaintRounded(c,Rect(0,0,ClientWidth,ClientHeight),5,c.Brush.Color,c.Pen.Color);
 
     c.free;
   end

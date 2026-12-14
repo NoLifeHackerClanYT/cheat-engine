@@ -91,7 +91,7 @@ begin
 
         r:=rect(0,c.TextHeight('Q') div 2,gb.width,gb.height);
         c.brush.Style:=bsClear;
-        c.RoundRect(r.Left,r.Top,r.Right,r.Bottom,8,8);
+        EZPaintRounded(c,r,5,c.Brush.Color,c.Pen.Color);
 
         c.font.color:=ColorSet.FontColor;
         c.brush.Style:=bsSolid;

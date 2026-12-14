@@ -14,7 +14,7 @@ uses
   LCLIntf, Messages, SysUtils, Classes, Graphics, Controls,
   Forms, Dialogs, StdCtrls, ExtCtrls, CEFuncProc,CEDebugger, ComCtrls, ImgList,
   Filehandler, Menus, LResources,{tlhelp32,}{$ifdef windows}vmxfunctions,{$endif} NewKernelHandler,
-  debugHelper{, KIcon}, commonTypeDefs, math,lcltype, syncobjs, Contnrs, betterControls;
+  debugHelper{, KIcon}, commonTypeDefs, math,lcltype, syncobjs, Contnrs, EZTheme, betterControls;
 
 type
   TProcesslistlong = class(tthread)
@@ -1135,6 +1135,13 @@ begin
   {i:=ProcessList.canvas.TextHeight('QqJjWwSs')+3;
   if processlist.itemheight<i then ProcessList.ItemHeight:=i;   }
 
+  if ShouldAppsUseDarkMode then
+  begin
+    ProcessList.Canvas.Brush.Style:=bsSolid;
+    if odSelected in State then ProcessList.Canvas.Brush.Color:=EZTheme.EZSelected
+    else if Index mod 2=1 then ProcessList.Canvas.Brush.Color:=EZAltRow
+    else ProcessList.Canvas.Brush.Color:=EZBackground;
+  end;
   processlist.Canvas.FillRect(rect);
   {
   i:=ProcessList.canvas.TextHeight('QqJjWwSs')+3;
@@ -1158,12 +1165,13 @@ begin
 
 
 
-  if odSelected in state then
+  if ShouldAppsUseDarkMode then ProcessList.Canvas.Font.Color:=EZText
+  else if odSelected in state then
     processlist.Canvas.font.color:=clHighlightText
   else
     processlist.Canvas.font.color:=processlist.font.color;
 
-  processlist.Canvas.TextOut(rect.Left+rect.Bottom-rect.Top+3,rect.Top,t);
+  processlist.Canvas.TextOut(rect.Left+rect.Bottom-rect.Top+8,rect.Top+Max(0,(rect.Bottom-rect.Top-ProcessList.Canvas.TextHeight(t)) div 2),t);
 
   if getConnection<>nil then exit;
 
@@ -1175,7 +1183,7 @@ begin
       pli^.processIcon:=IconFetchThread.queueIconFetch(pli^.processID, pli^.winhandle, index);
 
     if (pli^.processIcon<>0) and (pli^.processIcon<>HWND(-1)) then
-      DrawIconEx(processlist.Canvas.Handle, rect.left, rect.Top, pli^.processIcon, rect.Bottom-rect.Top,rect.Bottom-rect.Top,0,0,DI_NORMAL);
+      DrawIconEx(processlist.Canvas.Handle, rect.left+3, rect.Top+3, pli^.processIcon, Max(1,rect.Bottom-rect.Top-6),Max(1,rect.Bottom-rect.Top-6),0,0,DI_NORMAL);
   end;
   {$endif}
 end;
@@ -1204,6 +1212,7 @@ begin
 
     errortrace:=102;
     ProcessList.ItemHeight:=max(processlist.canvas.TextHeight('QqJjWwSs')+3, canvas.TextHeight('QqJjWwSs')+3);
+    if ShouldAppsUseDarkMode then ProcessList.ItemHeight:=Max(ProcessList.ItemHeight,EZScale(30,Screen.PixelsPerInch));
     errortrace:=103;
     currentchar:=1;
     errortrace:=104;

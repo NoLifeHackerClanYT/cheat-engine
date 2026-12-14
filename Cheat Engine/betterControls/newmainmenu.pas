@@ -1,11 +1,8 @@
 unit newMainMenu;
 
 {$mode objfpc}{$H+}
-
 interface
-
-uses
-  jwawindows, windows, Classes, SysUtils, Controls, StdCtrls, Menus, Graphics;
+uses jwawindows, windows, Classes, SysUtils, Controls, StdCtrls, Menus, Graphics;
 
 type
   TNewMenuItem=class(TMenuItem)
@@ -13,6 +10,7 @@ type
     fCustomFontColor: TColor;
   protected
     function DoDrawItem(ACanvas: TCanvas; ARect: TRect; AState: TOwnerDrawState): Boolean; override;
+    function DoMeasureItem(ACanvas: TCanvas; var AWidth,AHeight: Integer): Boolean; override;
     procedure setCustomFontColor(newcolor: TColor); virtual;
   public
     constructor Create(TheOwner: TComponent); override;
@@ -20,152 +18,163 @@ type
     property FontColor: TColor read fCustomFontColor write setCustomFontColor;
   end;
 
-
   TNewMainMenu=class(TMainMenu)
   private
+    FBackgroundBrush: TBrush;
     procedure firstshow(sender: TObject);
   protected
     procedure SetParentComponent(Value: TComponent); override;
   public
+    destructor Destroy; override;
   end;
-
 
 implementation
-
-uses betterControls, forms, LCLType;
+uses betterControls, forms, LCLType, LCLProc, Math, EZTheme;
 
 procedure TNewMainMenu.firstshow(sender: TObject);
-var m: Hmenu;
-  mi: windows.MENUINFO;
-  c: tcanvas;
-  mia: windows.LPCMENUINFO;
-
-
- // mbi: ENUBARINFO ;
-
-  b: TBrush;
+var M: HMENU; MI: windows.MENUINFO;
 begin
-  if ShouldAppsUseDarkMode then
-  begin
-    m:=GetMenu(TCustomForm(sender).handle);
-   // m:=handle;
+  if not ShouldAppsUseDarkMode or not (Sender is TCustomForm) then Exit;
+  if not TCustomForm(Sender).HandleAllocated then Exit;
+  M:=GetMenu(TCustomForm(Sender).Handle);
+  if M=0 then Exit;
+  FillChar(MI,SizeOf(MI),0);
+  MI.cbSize:=SizeOf(MI);
+  MI.fMask:=MIM_BACKGROUND or MIM_APPLYTOSUBMENUS;
+  if FBackgroundBrush=nil then FBackgroundBrush:=TBrush.Create;
+  FBackgroundBrush.Color:=ColorSet.EditBackground;
+  FBackgroundBrush.Style:=bsSolid;
+  MI.hbrBack:=FBackgroundBrush.Handle;
+  Windows.SetMenuInfo(M,@MI);
+end;
 
-
-    mi.cbSize:=sizeof(mi);
-    mi.fMask := MIM_BACKGROUND or MIM_APPLYTOSUBMENUS;
-
-    b:=TBrush.Create;
-    b.color:=ColorSet.EditBackground;
-
-
-    b.Style:=bsSolid;
-
-    mi.hbrBack:=b.handle; //GetSysColorBrush(DKGRAY_BRUSH); //b.Handle;
-    mia:=@mi;
-    if windows.SetMenuInfo(m,mia) then
-    begin
-      AllowDarkModeForWindow(m,1);
-
-      SetWindowTheme(m,'',nil);
-    end;
-
-  end;
+destructor TNewMainMenu.Destroy;
+begin
+  if Owner is TCustomForm then TCustomForm(Owner).RemoveHandlerFirstShow(@firstshow);
+  inherited Destroy;
+  FBackgroundBrush.Free;
 end;
 
 procedure TNewMainMenu.SetParentComponent(Value: TComponent);
 begin
-  inherited SetParentComponent(value);
+  inherited SetParentComponent(Value);
+  if ShouldAppsUseDarkMode and (Value is TCustomForm) then
+    TCustomForm(Value).AddHandlerFirstShow(@firstshow);
+end;
 
-
-  if ShouldAppsUseDarkMode and (value is tcustomform) then
-    tcustomform(value).AddHandlerFirstShow(@firstshow);
+function TNewMenuItem.DoMeasureItem(ACanvas: TCanvas; var AWidth,AHeight: Integer): Boolean;
+var M: Menus.TMenu; ShortcutText: string; TopLevel: Boolean; DPI: Integer;
+begin
+  Result:=inherited DoMeasureItem(ACanvas,AWidth,AHeight);
+  if Result or not ShouldAppsUseDarkMode or (ACanvas=nil) or (Parent=nil) then Exit;
+  M:=GetParentMenu; if M=nil then Exit;
+  TopLevel:=(M is Menus.TMainMenu) and (Parent=M.Items);
+  DPI:=Screen.PixelsPerInch;
+  if Caption='-' then
+  begin
+    AHeight:=EZScale(8,DPI); AWidth:=EZScale(60,DPI);
+  end
+  else if TopLevel then
+  begin
+    AHeight:=Max(AHeight,ACanvas.TextHeight('Ag')+EZScale(8,DPI));
+    AWidth:=ACanvas.TextWidth(Caption)+EZScale(16,DPI);
+  end
+  else
+  begin
+    ShortcutText:=ShortCutToText(ShortCut);
+    AHeight:=Max(EZScale(30,DPI),ACanvas.TextHeight('Ag')+EZScale(10,DPI));
+    AWidth:=Max(EZScale(180,DPI),ACanvas.TextWidth(Caption)+ACanvas.TextWidth(ShortcutText)+EZScale(86,DPI));
+    if (M.Images<>nil) then AHeight:=Max(AHeight,M.Images.Height+EZScale(8,DPI));
+  end;
+  Result:=True;
 end;
 
 function TNewMenuItem.DoDrawItem(ACanvas: TCanvas; ARect: TRect; AState: TOwnerDrawState): Boolean;
-var oldc: tcolor;
-
-  bmp: Tbitmap;
-  ts: TTextStyle;
-
-  i: integer;
-  lastvisible: integer;
+var M: Menus.TMenu; R,TR: TRect; TS: TTextStyle; TopLevel,Hot: Boolean;
+    Ink,Back: TColor; DPI,Pad,IconSpace,Mid,ArrowX: Integer; S: string;
 begin
-  result:=inherited DoDrawItem(ACanvas, ARect, AState);
-
-  if acanvas=nil then exit;
-  if parent=nil then exit;
-  if parent.menu=nil then exit;
-
-  if ShouldAppsUseDarkMode() and (result=false) then
+  Result:=inherited DoDrawItem(ACanvas,ARect,AState);
+  if Result or not ShouldAppsUseDarkMode or (ACanvas=nil) or (Parent=nil) then Exit;
+  M:=GetParentMenu; if M=nil then Exit;
+  DPI:=Screen.PixelsPerInch;
+  Pad:=EZScale(8,DPI);
+  TopLevel:=(M is Menus.TMainMenu) and (Parent=M.Items);
+  Hot:=odSelected in AState;
+  Back:=EZPanel;
+  ACanvas.Brush.Style:=bsSolid; ACanvas.Brush.Color:=Back; ACanvas.FillRect(ARect);
+  if Caption='-' then
   begin
-    result:=Parent.Menu is TMainMenu;
-    oldc:=acanvas.Brush.color;
-
-    if result then
-    begin
-      acanvas.Brush.color:=$313131;
-
-      lastvisible:=-1;
-      for i:=parent.count-1 downto 0 do
-        if parent[i].Visible then
-        begin
-          lastvisible:=i;
-          break;
-        end;
-
-      if MenuIndex=lastvisible then //name='MenuItem3' then
-      begin
-        if owner is TCustomForm then
-          ARect.Width:=tcustomform(owner).width
-        else
-        begin
-          ARect.Width:=acanvas.width-arect.Left;
-        end;
-      end;
-      acanvas.FillRect(arect);
-
-
-      if fCustomFontColor=clDefault then
-        acanvas.font.color:=clWhite
-      else
-        acanvas.font.color:=fCustomFontColor;
-
-      ts:=acanvas.TextStyle;
-      ts.ShowPrefix:=true;
-      acanvas.Brush.Style:=bsSolid;
-      acanvas.TextRect(arect,arect.left,arect.top,caption, ts);
-      acanvas.Brush.color:=oldc;
-    end;
-
-    if (not result) and (caption='-') then
-    begin
-      acanvas.Brush.color:=$2b2b2b;
-      acanvas.FillRect(arect);
-      ts:=acanvas.TextStyle;
-      ts.ShowPrefix:=true;
-      acanvas.Brush.Style:=bsSolid;
-      acanvas.pen.color:=clGray;
-      acanvas.pen.Width:=1;
-      acanvas.Line(arect.left+acanvas.TextWidth(' '), arect.CenterPoint.Y,arect.right-acanvas.TextWidth(' '), arect.CenterPoint.Y);
-      acanvas.Brush.color:=oldc;
-      result:=true;
-    end;
-
+    ACanvas.Pen.Color:=EZBorder;
+    ACanvas.Line(ARect.Left+Pad,ARect.CenterPoint.Y,ARect.Right-Pad,ARect.CenterPoint.Y);
+    Exit(True);
   end;
+  if Hot then
+  begin
+    R:=ARect; InflateRect(R,-2,-2);
+    EZPaintRounded(ACanvas,R,4,EZHover,EZHover);
+  end;
+  Ink:=EZText;
+  if fCustomFontColor<>clDefault then Ink:=fCustomFontColor;
+  if (not Enabled) or (odDisabled in AState) or (odGrayed in AState) then Ink:=EZDisabled;
+  ACanvas.Font.Color:=Ink;
+  TS:=ACanvas.TextStyle; TS.ShowPrefix:=True; TS.Clipping:=True;
+  TS.Opaque:=False; TS.Layout:=tlCenter; TS.Alignment:=taLeftJustify;
+  ACanvas.Brush.Style:=bsClear;
+  TR:=ARect; Inc(TR.Left,Pad); Dec(TR.Right,Pad);
+  if not TopLevel then
+  begin
+    IconSpace:=EZScale(25,DPI);
+    Mid:=ARect.CenterPoint.Y;
+    if Checked then
+    begin
+      ACanvas.Pen.Color:=EZAccent; ACanvas.Pen.Width:=2;
+      if RadioItem then
+      begin
+        ACanvas.Brush.Color:=EZAccent; ACanvas.Brush.Style:=bsSolid;
+        ACanvas.Ellipse(TR.Left+2,Mid-4,TR.Left+10,Mid+4);
+      end
+      else
+      begin
+        ACanvas.Line(TR.Left+1,Mid,TR.Left+5,Mid+4);
+        ACanvas.Line(TR.Left+5,Mid+4,TR.Left+13,Mid-5);
+      end;
+      ACanvas.Pen.Width:=1;
+    end
+    else if (M.Images<>nil) and (ImageIndex>=0) and (ImageIndex<M.Images.Count) then
+      M.Images.Draw(ACanvas,TR.Left,Mid-M.Images.Height div 2,ImageIndex,Enabled)
+    else if not Bitmap.Empty then
+      ACanvas.Draw(TR.Left,Mid-Bitmap.Height div 2,Bitmap);
+    Inc(TR.Left,IconSpace);
+    S:=ShortCutToText(ShortCut);
+    if S<>'' then
+    begin
+      R:=ARect; Dec(R.Right,2*Pad);
+      R.Left:=R.Right-ACanvas.TextWidth(S);
+      ACanvas.Font.Color:=EZMuted;
+      ACanvas.Brush.Style:=bsClear;
+      ACanvas.TextRect(R,R.Left,R.Top,S,TS);
+      TR.Right:=R.Left-Pad;
+    end;
+    if Count>0 then
+    begin
+      ArrowX:=ARect.Right-Pad;
+      ACanvas.Pen.Color:=Ink;
+      ACanvas.Line(ArrowX-5,Mid-4,ArrowX-1,Mid);
+      ACanvas.Line(ArrowX-1,Mid,ArrowX-5,Mid+4);
+      Dec(TR.Right,Pad);
+    end;
+  end;
+  ACanvas.Font.Color:=Ink; ACanvas.Brush.Style:=bsClear;
+  ACanvas.TextRect(TR,TR.Left,TR.Top,Caption,TS);
+  Result:=True;
 end;
 
 procedure TNewMenuItem.setCustomFontColor(newcolor: TColor);
 begin
   fCustomFontColor:=newcolor;
-  enabled:=not enabled; //repaints it
+  enabled:=not enabled;
   enabled:=not enabled;
 end;
-
 constructor TNewMenuItem.Create(TheOwner: TComponent);
-begin
-  inherited Create(TheOwner);
-  fCustomFontColor:=clDefault;
-end;
-
+begin inherited Create(TheOwner); fCustomFontColor:=clDefault; end;
 end.
-

@@ -45,7 +45,7 @@ uses
   groupscancommandparser, GraphType, IntfGraphics, RemoteMemoryManager,
   DBK64SecondaryLoader, savedscanhandler, debuggertypedefinitions, networkInterface,
   FrmMemoryRecordDropdownSettingsUnit, xmlutils, zstream, zstreamext, commonTypeDefs,
-  VirtualQueryExCache, LazLogger, LazUTF8, LCLVersion, fgl, betterControls;
+  VirtualQueryExCache, LazLogger, LazUTF8, LCLVersion, fgl, EZTheme, EZTypeBridge, EZIcons, betterControls;
   {$endif}
 //the following are just for compatibility
 
@@ -3413,6 +3413,8 @@ var r: trect;
   subitemCompareIndex: integer;
 
   sic: integer;
+  EZVT: TVariableType;
+  EZBg: TColor;
 begin
   //apparently the SubItem field includes the main item as well at index 0   (lazarus bug? Will be fixed someday? If so, expect crashes here)
   if subitem=0 then exit;
@@ -3455,6 +3457,17 @@ begin
   if(not drawn)then
   begin
     sender.Canvas.Font.color:=foundlistColors.NormalValueColor;
+    {$ifdef windows}
+    if ShouldAppsUseDarkMode and (foundlist<>nil) then
+    begin
+      EZVT:=foundlist.vartype;
+      if EZVT<>vtAll then
+      begin
+        if cdsSelected in State then EZBg:=EZTheme.EZSelected else EZBg:=ColorToRGB(Sender.Color);
+        Sender.Canvas.Font.Color:=EZReadableTypeColor(EZKindForType(EZVT),EZBg);
+      end;
+    end;
+    {$endif}
   end;
 end;
 
@@ -8463,82 +8476,39 @@ end;
 
 
 procedure EZModernToolbarIcons(Images: TImageList);
-var B, M: TBitmap; I, W,H,PX,PY: Integer; Ink, Mask: TColor;
-
-  function X(V: Integer): Integer;
-  begin Result:=Round(V*W/24); end;
-  function Y(V: Integer): Integer;
-  begin Result:=Round(V*H/24); end;
-  procedure L(X1,Y1,X2,Y2: Integer);
-  begin B.Canvas.Line(X(X1),Y(Y1),X(X2),Y(Y2)); end;
-  procedure R(X1,Y1,X2,Y2: Integer);
-  begin B.Canvas.Rectangle(X(X1),Y(Y1),X(X2),Y(Y2)); end;
-
+{$ifdef windows}
+var B: TBitmap; Atlas: TEZIconAtlas; I,W,H: Integer; Ink: TColor; ID: TEZIconID;
 begin
   if (Images=nil) or (Images.Count<8) then Exit;
-  W:=Images.Width;
-  H:=Images.Height;
+  W:=Images.Width; H:=Images.Height;
   if (W<12) or (H<12) then Exit;
-  if ShouldAppsUseDarkMode then Mask:=RGBToColor(42,46,54)
-  else Mask:=RGBToColor(240,240,240);
-  if ShouldAppsUseDarkMode then Ink:=RGBToColor(205,220,235)
-  else Ink:=RGBToColor(45,65,84);
-  B:=TBitmap.Create;
-  M:=TBitmap.Create;
+  if ShouldAppsUseDarkMode then Ink:=EZText else Ink:=RGBToColor(45,65,84);
+  Atlas:=nil; B:=nil;
   try
-    B.PixelFormat:=pf24bit;
-    B.SetSize(W,H);
-    M.PixelFormat:=pf1bit;
-    M.SetSize(W,H);
-    for I:=0 to 7 do
-    begin
-      if not (I in [0,1,3,4,7]) then Continue;
-      B.Canvas.Brush.Style:=bsSolid;
-      B.Canvas.Brush.Color:=Mask;
-      B.Canvas.FillRect(Rect(0,0,W,H));
-      B.Canvas.Brush.Style:=bsClear;
-      B.Canvas.Pen.Style:=psSolid;
-      B.Canvas.Pen.Width:=Max(1,Round(W/16));
-      B.Canvas.Pen.Color:=Ink;
-      case I of
-        0: begin // clear address list
-          L(5,6,19,6); L(9,4,15,4); L(7,7,8,20);
-          L(8,20,16,20); L(16,20,17,7);
-          L(10,9,10,17); L(14,9,14,17);
+    try
+      Atlas:=TEZIconAtlas.Create('',Screen.PixelsPerInch);
+      B:=TBitmap.Create;
+      for I:=0 to 7 do
+      begin
+        case I of
+          0: ID:=eziClearList;
+          1: ID:=eziAddResult;
+          3: ID:=eziOpen;
+          4: ID:=eziSave;
+          7: ID:=eziProcess;
+          else Continue;
         end;
-        1: begin // add selected scan results
-          L(5,5,12,5); L(5,8,10,8);
-          L(13,9,13,16); L(9,13,13,17); L(13,17,17,13);
-          L(5,20,19,20);
-        end;
-        3: begin // open
-          L(3,18,3,6); L(3,6,9,6); L(9,6,11,8);
-          L(11,8,20,8); L(20,8,20,11);
-          L(3,18,6,11); L(6,11,22,11); L(22,11,19,18); L(19,18,3,18);
-        end;
-        4: begin // save
-          L(5,4,17,4); L(17,4,20,7); L(20,7,20,20);
-          L(20,20,4,20); L(4,20,4,4); L(4,4,5,4);
-          R(8,4,15,10); R(8,14,16,20);
-        end;
-        7: begin // select process
-          R(3,4,21,16); L(12,16,12,20); L(7,20,17,20);
-          L(7,8,10,8); L(7,11,14,11);
-        end;
+        Atlas.CopyBitmap(ID,Ink,B);
+        Images.Replace(I,B,nil,True);
       end;
-      M.Canvas.Brush.Color:=clWhite;
-      M.Canvas.FillRect(Rect(0,0,W,H));
-      for PY:=0 to H-1 do
-        for PX:=0 to W-1 do
-          if ColorToRGB(B.Canvas.Pixels[PX,PY])<>ColorToRGB(Mask) then
-            M.Canvas.Pixels[PX,PY]:=clBlack;
-      Images.Replace(I,B,M,True);
+    except
+      // An unavailable or malformed atlas must never prevent MainForm startup.
     end;
-  finally
-    M.Free;
-    B.Free;
-  end;
+  finally B.Free; Atlas.Free; end;
 end;
+{$else}
+begin end;
+{$endif}
 
 procedure TMainForm.FormShow(Sender: TObject);
 

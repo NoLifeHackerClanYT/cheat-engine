@@ -66,8 +66,8 @@ begin
     OnHeaderDrawQueryElements:=@ohdqe;
     OnAdvancedHeaderDraw:=@oahd;
 
-    colors.FocusedSelectionColor:=RGBToColor(37,67,91);
-    colors.UnfocusedSelectionColor:=RGBToColor(41,49,60);
+    colors.FocusedSelectionColor:=ColorSet.ButtonFaceColorDown;
+    colors.UnfocusedSelectionColor:=ColorSet.ButtonFaceColorHover;
     colors.UnfocusedSelectionBorderColor:=inccolor(colors.FocusedSelectionBorderColor,8);
   end;
 end;

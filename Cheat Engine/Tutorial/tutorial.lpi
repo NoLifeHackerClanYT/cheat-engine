@@ -32,7 +32,7 @@
           </Target>
           <SearchPaths>
             <IncludeFiles Value="$(ProjOutDir)"/>
-            <OtherUnitFiles Value="..\betterControls"/>
+            <OtherUnitFiles Value="..\betterControls;..\EZUI"/>
             <UnitOutputDirectory Value="unitbin"/>
           </SearchPaths>
           <Parsing>
@@ -77,7 +77,7 @@
           </Target>
           <SearchPaths>
             <IncludeFiles Value="$(ProjOutDir)"/>
-            <OtherUnitFiles Value="..\betterControls"/>
+            <OtherUnitFiles Value="..\betterControls;..\EZUI"/>
             <UnitOutputDirectory Value="unitbin"/>
           </SearchPaths>
           <Parsing>
@@ -131,7 +131,7 @@
           </Target>
           <SearchPaths>
             <IncludeFiles Value="$(ProjOutDir)"/>
-            <OtherUnitFiles Value="..\betterControls"/>
+            <OtherUnitFiles Value="..\betterControls;..\EZUI"/>
             <UnitOutputDirectory Value="unitbin"/>
           </SearchPaths>
           <Parsing>
@@ -716,7 +716,7 @@
       <Filename Value="..\bin\tutorial-$(TargetCPU)"/>
     </Target>
     <SearchPaths>
-      <OtherUnitFiles Value="..\betterControls"/>
+      <OtherUnitFiles Value="..\betterControls;..\EZUI"/>
       <UnitOutputDirectory Value="unitbin"/>
     </SearchPaths>
     <Parsing>

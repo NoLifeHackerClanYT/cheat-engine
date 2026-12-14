@@ -117,7 +117,7 @@ begin
   if ShouldAppsUseDarkMode and (AStage=cdPrePaint) then
   begin
     Canvas.Brush.Style:=bsSolid;
-    if cdsSelected in AState then Canvas.Brush.Color:=RGBToColor(37,67,91)
+    if cdsSelected in AState then Canvas.Brush.Color:=clHighlight
     else if AItem.Index mod 2=1 then Canvas.Brush.Color:=ColorSet.EditBackground
     else Canvas.Brush.Color:=Color;
     Canvas.Font.Color:=ColorSet.FontColor;

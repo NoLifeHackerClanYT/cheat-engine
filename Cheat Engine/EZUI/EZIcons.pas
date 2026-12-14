@@ -19,6 +19,7 @@ type
     constructor Create(const AssetDir: string; DPI: Integer);
     destructor Destroy; override;
     procedure Draw(C: TCanvas; ID: TEZIconID; const R: TRect; Tint: TColor);
+    procedure CopyBitmap(ID: TEZIconID; Tint: TColor; Dest: Graphics.TBitmap);
   end;
 implementation
 uses Windows;
@@ -69,6 +70,16 @@ begin
     Result:=FCache[ID];
   finally Img.Free; end;
 end;
+procedure TEZIconAtlas.CopyBitmap(ID: TEZIconID; Tint: TColor; Dest: Graphics.TBitmap);
+var Img: TLazIntfImage;
+begin
+  if Dest=nil then Exit;
+  Img:=Tinted(ID,Tint).CreateIntfImage;
+  try
+    Dest.LoadFromIntfImage(Img);
+  finally Img.Free; end;
+end;
+
 procedure TEZIconAtlas.Draw(C: TCanvas; ID: TEZIconID; const R: TRect; Tint: TColor);
 begin
   if (C<>nil) and (R.Right>R.Left) and (R.Bottom>R.Top) then C.StretchDraw(R,Tinted(ID,Tint));

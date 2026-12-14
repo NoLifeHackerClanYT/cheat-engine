@@ -202,7 +202,7 @@ begin
         r2.bottom:=r.bottom-trunc(dpiscale*3);
         r2.left:=r.left+trunc(dpiscale*3);
         r2.right:=r.right-trunc(dpiscale*3);
-        if Enabled then fCanvas.Pen.Color:=RGBToColor(105,200,232)
+        if Enabled then fCanvas.Pen.Color:=ColorSet.ButtonBorderColorHover
         else fCanvas.Pen.Color:=ColorSet.InactiveFontColor;
         fcanvas.brush.color:=fcanvas.pen.color;
         fcanvas.Ellipse(r2);

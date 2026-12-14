@@ -218,8 +218,8 @@ begin
       fCanvas.Pen.Color:=ColorSet.ButtonBorderColor;
       if state<>cbUnchecked then
       begin
-        fCanvas.Brush.Color:=RGBToColor(105,200,232);
-        fCanvas.Pen.Color:=RGBToColor(105,200,232);
+        fCanvas.Brush.Color:=ColorSet.ButtonBorderColorHover;
+        fCanvas.Pen.Color:=ColorSet.ButtonBorderColorHover;
       end;
       if MouseInClient then fCanvas.Pen.Color:=ColorSet.ButtonBorderColorHover;
     end
@@ -228,8 +228,8 @@ begin
       fCanvas.Brush.Color:=ColorSet.ButtonFaceColorDisabled;
       fCanvas.Pen.Color:=ColorSet.ButtonInactiveBorderColor;
     end;
-    fCanvas.RoundRect(r.Left,r.Top,r.Right,r.Bottom,4,4);
-    if Enabled then fCanvas.Pen.Color:=RGBToColor(23,25,29)
+    EZPaintRounded(fCanvas,r,3,fCanvas.Brush.Color,fCanvas.Pen.Color);
+    if Enabled then fCanvas.Pen.Color:=ColorSet.TextBackground
     else fCanvas.Pen.Color:=ColorSet.InactiveFontColor;
 
     case state of
@@ -277,7 +277,7 @@ begin
     fcanvas.TextRect(rect(0,0,width-4,height),x,(height div 2)-(fcanvas.TextHeight(caption) div 2),caption, ts);
 
 
-    autosizewidth:=x+fcanvas.TextHeight(caption)+4;
+    autosizewidth:=x+fcanvas.TextWidth(caption)+4;
 
     if self.Focused then
       fcanvas.DrawFocusRect(rect(x,2,x+fcanvas.TextWidth(caption),height-2));

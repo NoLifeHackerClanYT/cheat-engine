@@ -14,6 +14,10 @@ type
   protected
     procedure ChildHandlesCreated; override;
     procedure Resize; override;
+    procedure WMPaint(var Msg: TLMPaint); message LM_PAINT;
+    procedure PaintWindow(DC: HDC); override;
+    procedure WndProc(var TheMessage: TLMessage); override;
+    function UseEZPaint: Boolean;
 
   public
   end;
@@ -21,7 +25,54 @@ type
 
 implementation
 
-uses graphics, Menus, Win32WSMenus, betterControls;
+uses graphics, Menus, Win32WSMenus, betterControls, Math;
+
+function TNewProgressBar.UseEZPaint: Boolean;
+begin
+  Result:=ShouldAppsUseDarkMode and (Style=pbstNormal) and
+    (Orientation=pbHorizontal) and not BarShowText;
+end;
+
+procedure TNewProgressBar.WndProc(var TheMessage: TLMessage);
+begin
+  inherited WndProc(TheMessage);
+  if HandleAllocated and UseEZPaint and
+    ((TheMessage.Msg=PBM_SETPOS) or (TheMessage.Msg=PBM_DELTAPOS) or (TheMessage.Msg=PBM_STEPIT) or (TheMessage.Msg=PBM_SETRANGE) or (TheMessage.Msg=PBM_SETRANGE32)) then Invalidate;
+end;
+
+procedure TNewProgressBar.WMPaint(var Msg: TLMPaint);
+var OldCustom: Boolean;
+begin
+  if not UseEZPaint then begin inherited WMPaint(Msg); Exit; end;
+  if not HandleAllocated or (csDestroying in ComponentState) then Exit;
+  OldCustom:=csCustomPaint in ControlState;
+  Include(FControlState,csCustomPaint);
+  try inherited WMPaint(Msg);
+  finally if not OldCustom then Exclude(FControlState,csCustomPaint); end;
+end;
+
+procedure TNewProgressBar.PaintWindow(DC: HDC);
+var C: TCanvas; R: TRect; Ratio: Double; FillWidth: Integer;
+begin
+  if not UseEZPaint then begin inherited PaintWindow(DC); Exit; end;
+  if (DC=0) or (ClientWidth<4) or (ClientHeight<4) then Exit;
+  C:=TCanvas.Create;
+  try
+    C.Handle:=DC;
+    C.Brush.Style:=bsSolid; C.Brush.Color:=GetRGBColorResolvingParent;
+    C.FillRect(ClientRect);
+    R:=ClientRect; InflateRect(R,-1,-1);
+    EZPaintRounded(C,R,5,ColorSet.EditBackground,ColorSet.ButtonBorderColor);
+    if Max<=Min then Ratio:=0 else Ratio:=Math.Max(0.0,Math.Min(1.0,(Int64(Position)-Min)/(Int64(Max)-Min)));
+    InflateRect(R,-1,-1);
+    FillWidth:=Round((R.Right-R.Left)*Ratio);
+    if FillWidth>0 then
+    begin
+      R.Right:=R.Left+FillWidth;
+      EZPaintRounded(C,R,4,ColorSet.ButtonBorderColorHover,ColorSet.ButtonBorderColorHover);
+    end;
+  finally C.Handle:=0; C.Free; end;
+end;
 
 procedure TNewProgressBar.Resize;
 begin
@@ -39,7 +90,7 @@ begin
   begin
     AllowDarkModeForWindow(handle,1);
     SetWindowTheme(Handle,'','');
-    SendMessage(Handle, PBM_SETBARCOLOR, 0,RGBToColor(105,200,232));
+    SendMessage(Handle, PBM_SETBARCOLOR, 0,ColorSet.ButtonBorderColorHover);
     SendMessage(Handle, PBM_SETBKCOLOR, 0,ColorSet.EditBackground);
   end;
   ApplyModernCorners(Self,6);

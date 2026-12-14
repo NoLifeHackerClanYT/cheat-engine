@@ -90,12 +90,12 @@ begin
     C.FillRect(ClientRect);
     C.Pen.Color:=ColorSet.ButtonBorderColor;
     C.Brush.Color:=ColorSet.ButtonFaceColorDefault;
-    C.RoundRect(Channel.Left,CY-2,Channel.Right,CY+3,5,5);
+    EZPaintRounded(C,Rect(Channel.Left,CY-2,Channel.Right,CY+3),3,C.Brush.Color,C.Pen.Color);
     Ink:=ColorSet.ButtonBorderColorHover;
     if not Enabled then Ink:=ColorSet.InactiveFontColor;
     C.Pen.Color:=Ink;
     C.Brush.Color:=Ink;
-    if CX>Channel.Left then C.RoundRect(Channel.Left,CY-2,CX+1,CY+3,5,5);
+    if CX>Channel.Left then EZPaintRounded(C,Rect(Channel.Left,CY-2,CX+1,CY+3),3,Ink,Ink);
     if TickStyle<>tsNone then
     begin
       C.Pen.Color:=ColorSet.InactiveFontColor;

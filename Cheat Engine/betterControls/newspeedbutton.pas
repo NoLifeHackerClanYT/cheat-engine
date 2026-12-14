@@ -36,7 +36,7 @@ begin
 
     if FState=bsHot then Canvas.Pen.Color:=ColorSet.ButtonBorderColorHover
     else Canvas.Pen.Color:=ColorSet.ButtonBorderColor;
-    Canvas.RoundRect(PaintRect.Left,PaintRect.Top,PaintRect.Right,PaintRect.Bottom,6,6);
+    EZPaintRounded(Canvas,PaintRect,4,Canvas.Brush.Color,Canvas.Pen.Color);
   end
   else
     inherited PaintBackground(paintrect);

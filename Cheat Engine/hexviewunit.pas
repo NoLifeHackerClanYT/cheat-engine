@@ -27,7 +27,7 @@ uses
   {$IFNDEF STANDALONEHV}
   , byteinterpreter, debuggertypedefinitions, DebugHelper ,commonTypeDefs,symbolhandler,
   symbolhandlerstructs, cefuncproc, NewKernelHandler, CustomTypeHandler
-  {$ENDIF}, bettercontrols;
+  {$ENDIF}, EZTheme, bettercontrols;
 
 type
   TEZSelectedAddresses = array of PtrUInt;
@@ -2012,21 +2012,19 @@ const
     ('Hex', 'Byte', 'Word', 'DWORD', 'QWORD', 'Float', 'Double',
      'ASCII', 'UTF-8', 'UTF-16 LE', 'UTF-16 BE');
   EZTypeSuffix: array[0..10] of string = ('h','B','W','D','Q','F','E','','','','');
-  EZTypeColor: array[0..10] of TColor =
-    ($00E8E8E8,$006BB6F3,$0075CBEF,$00E7DC76,$00FAA0B5,$00C49BF6,$00FFB482,
-     $00A5E8B8,$0094D8EC,$00E8C6AD,$00D6ABED);
+  EZViewerKinds: array[0..10] of TEZValueKind =
+    (ezvkHex, ezvkByte, ezvkWord, ezvkDword, ezvkQword, ezvkFloat, ezvkDouble,
+     ezvkText, ezvkText, ezvkText, ezvkText);
   EZTextPreviewBytes = 32;
   EZHighlightMs = 5000;
   EZJumpColor = TColor($00305569);
-  EZJumpAccent = TColor($0060D8FF);
-  EZBackground = TColor($001D1917);
-  EZAlternate = TColor($002A2421);
-  EZHoverColor = TColor($00362E29);
-  EZSelectedColor = TColor($005B4325);
-  EZTextColor = TColor($00E8E8E8);
-  EZAddressColor = TColor($00ADE69E);
-  EZMutedColor = TColor($00B0AAA1);
-  EZBorderColor = TColor($003B3834);
+  EZAlternate = EZTheme.EZAltRow;
+  EZHoverColor = EZTheme.EZHover;
+  EZSelectedColor = EZTheme.EZSelected;
+  EZTextColor = EZTheme.EZText;
+  EZAddressColor = EZTheme.EZAddress;
+  EZMutedColor = EZTheme.EZMuted;
+  EZBorderColor = EZTheme.EZBorder;
   EZScrollWindow = 65535;
   EZMaxSelection = 100000;
 
@@ -2377,7 +2375,7 @@ begin
     FTypes[I].Parent:=FTypeBar;
     FTypes[I].Caption:=EZTypeNames[I];
     FTypes[I].AutoSize:=True;
-    FTypes[I].Font.Color:=EZTypeColor[I];
+    FTypes[I].Font.Color:=EZReadableTypeColor(EZViewerKinds[I],EZBackground);
     FTypes[I].Left:=X;
     FTypes[I].Top:=8;
     FTypes[I].Checked:=I<=6;
@@ -2681,7 +2679,7 @@ begin
     end;
     C.Pen.Color:=EZMutedColor;
     C.Brush.Color:=Bg;
-    C.Rectangle(10,Y+8,24,Y+22);
+    C.RoundRect(10,Y+8,24,Y+22,4,4);
     if Checked then
     begin
       C.Pen.Color:=EZAddressColor;
@@ -2698,7 +2696,7 @@ begin
       if Row.Text[J]<>'' then
       begin
         X:=Row.TokenX[J];
-        C.Font.Color:=EZTypeColor[J];
+        C.Font.Color:=EZReadableTypeColor(EZViewerKinds[J],Bg);
         R:=Rect(FValuesLeft,Y,FList.ClientWidth-4,Y+Row.Height);
         C.TextRect(R,X,Y+Row.TokenY[J],Row.Text[J],Style);
       end;

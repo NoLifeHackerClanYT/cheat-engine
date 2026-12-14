@@ -28,7 +28,7 @@ type
 
 implementation
 
-uses betterControls;
+uses betterControls, EZControlState;
 
 function TNewButton.UseModernPaint: Boolean;
 begin
@@ -98,7 +98,7 @@ end;
 
 procedure TNewButton.PaintWindow(DC: HDC);
 var Face,Border,TextColor,Back: TColor; R: TRect; TS: TTextStyle;
-    Corner: Integer; Hot: Boolean;
+    Visual: TEZControlState;
 begin
   if not UseModernPaint then
   begin
@@ -114,7 +114,11 @@ begin
   FCanvas.Handle:=DC;
   try
     Back:=ColorSet.TextBackground;
-    Hot:=MouseInClient;
+    EZStateReset(Visual);
+    Visual.Enabled:=Enabled;
+    Visual.PointerInside:=MouseInClient;
+    Visual.Pressed:=FMouseDown;
+    Visual.Focused:=Focused;
     Face:=ColorSet.ButtonFaceColorDefault;
     Border:=ColorSet.ButtonBorderColor;
     TextColor:=ColorSet.FontColor;
@@ -127,12 +131,10 @@ begin
     else
     begin
       if Default or Focused then Border:=ColorSet.ButtonBorderColorHover;
-      if Hot then
-      begin
-        Face:=ColorSet.ButtonFaceColorHover;
-        Border:=ColorSet.ButtonBorderColorHover;
+      case EZVisualState(Visual) of
+        ezHover: begin Face:=ColorSet.ButtonFaceColorHover; Border:=ColorSet.ButtonBorderColorHover; end;
+        ezPressed: begin Face:=ColorSet.ButtonFaceColorDown; Border:=ColorSet.ButtonBorderColorHover; end;
       end;
-      if Hot and FMouseDown then Face:=ColorSet.ButtonFaceColorDown;
     end;
     FCanvas.Brush.Style:=bsSolid;
     FCanvas.Brush.Color:=Back;
@@ -140,8 +142,7 @@ begin
     FCanvas.Pen.Width:=1;
     FCanvas.Pen.Color:=Border;
     FCanvas.Brush.Color:=Face;
-    Corner:=Max(4,Min(10,ClientHeight div 3));
-    FCanvas.RoundRect(0,0,ClientWidth,ClientHeight,Corner,Corner);
+    EZPaintRounded(FCanvas,ClientRect,4,Face,Border);
     FCanvas.Font.Assign(Font);
     FCanvas.Font.Color:=TextColor;
     FCanvas.Brush.Style:=bsClear;

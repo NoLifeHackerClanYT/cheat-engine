@@ -9,10 +9,10 @@ unit addresslist;
 interface
 
 uses
-  LCLIntf, LCLType, Classes, SysUtils, controls, stdctrls, comctrls, ExtCtrls, graphics,
+  LCLIntf, LCLType, Classes, SysUtils, controls, stdctrls, comctrls, ExtCtrls, graphics, Forms,
   math, MemoryRecordUnit, FPCanvas, CEFuncProc, NewKernelHandler, menus,dom,
   XMLRead,XMLWrite, symbolhandler, AddresslistEditor, inputboxtopunit,
-  frmMemrecComboboxUnit, commonTypeDefs, multilineinputqueryunit, LazUTF8, StringHashList, betterControls;
+  frmMemrecComboboxUnit, commonTypeDefs, multilineinputqueryunit, LazUTF8, StringHashList, EZTheme, EZTypeBridge, {$ifdef windows}EZUIBridge, EZIcons,{$endif} betterControls;
 
 type
   TTreeviewWithScroll=class(TTreeview)
@@ -2129,7 +2129,8 @@ var
   IconColor, IconBackground, RowColor: TColor;
   HalfIcon, OldFontSize, ValueTop: Integer;
   OldFontStyle: TFontStyles;
-  Hot: Boolean;
+  Hot, GlyphDrawn: Boolean;
+  {$ifdef windows} GlyphID: TEZIconID; {$endif}
 begin
   //multiselect implementation
 
@@ -2152,7 +2153,7 @@ begin
 
 
     RowColor:=sender.Color;
-    if ShouldAppsUseDarkMode and (node.AbsoluteIndex mod 2=1) then RowColor:=RGBToColor(33,36,42);
+    if ShouldAppsUseDarkMode and (node.AbsoluteIndex mod 2=1) then RowColor:=EZAltRow;
     sender.Canvas.Brush.color:=RowColor;
     fulltextline.left:=0;
     sender.Canvas.FillRect(fulltextline); //whipe the original text
@@ -2272,46 +2273,64 @@ begin
         (FHoverPoint.X<=checkbox.Right);
       if memrec.Active then
       begin
-        IconColor:=RGBToColor(125,211,252);
+        IconColor:=EZFreeze;
         IconBackground:=RGBToColor(36,63,86);
       end
       else
       begin
-        IconColor:=RGBToColor(134,239,172);
+        IconColor:=EZPlay;
         IconBackground:=RGBToColor(38,59,48);
       end;
       if Hot then IconBackground:=incColor(IconBackground,18);
       sender.Canvas.Brush.Color:=IconBackground;
       sender.Canvas.Pen.Color:=IconBackground;
+      {$ifdef windows}
+      EZPaintRounded(Sender.Canvas,IconRect,4,IconBackground,IconBackground);
+      {$else}
       sender.Canvas.RoundRect(IconRect.Left,IconRect.Top,IconRect.Right,IconRect.Bottom,5,5);
+      {$endif}
       sender.Canvas.Pen.Color:=IconColor;
       sender.Canvas.Brush.Color:=IconColor;
       sender.Canvas.Pen.Width:=1;
-      if not memrec.Active then
-        sender.Canvas.Polygon([Point(cx-HalfIcon div 2,cy-HalfIcon),
-          Point(cx+HalfIcon,cy),Point(cx-HalfIcon div 2,cy+HalfIcon)])
-      else if memrec.isGroupHeader or (memrec.VarType=vtAutoAssembler) then
-        sender.Canvas.Rectangle(cx-HalfIcon+1,cy-HalfIcon+1,cx+HalfIcon,cy+HalfIcon)
-      else
+      GlyphDrawn:=False;
+      {$ifdef windows}
+      if not memrec.Active then GlyphID:=eziPlay
+      else if memrec.IsGroupHeader or (memrec.VarType=vtAutoAssembler) then GlyphID:=eziScriptActive
+      else GlyphID:=eziFreeze;
+      GlyphDrawn:=EZTryPaintIcon(Sender.Canvas,GlyphID,
+        Rect(cx-HalfIcon-2,cy-HalfIcon-2,cx+HalfIcon+2,cy+HalfIcon+2),
+        IconColor,Screen.PixelsPerInch);
+      {$endif}
+      if not GlyphDrawn then
       begin
-        sender.Canvas.Line(cx-HalfIcon,cy,cx+HalfIcon+1,cy);
-        sender.Canvas.Line(cx,cy-HalfIcon,cx,cy+HalfIcon+1);
-        sender.Canvas.Line(cx-HalfIcon+1,cy-HalfIcon+1,cx+HalfIcon,cy+HalfIcon);
-        sender.Canvas.Line(cx-HalfIcon+1,cy+HalfIcon-1,cx+HalfIcon,cy-HalfIcon);
-        if memrec.allowIncrease or memrec.allowDecrease then
+        if not memrec.Active then
+          Sender.Canvas.Polygon([Point(cx-HalfIcon div 2,cy-HalfIcon),
+            Point(cx+HalfIcon,cy),Point(cx-HalfIcon div 2,cy+HalfIcon)])
+        else if memrec.IsGroupHeader or (memrec.VarType=vtAutoAssembler) then
+          Sender.Canvas.Rectangle(cx-HalfIcon+1,cy-HalfIcon+1,cx+HalfIcon,cy+HalfIcon)
+        else
         begin
-          t:=checkbox.Right+5;
-          sender.Canvas.Line(t,checkbox.Top+2,t,checkbox.Bottom-1);
-          if memrec.allowIncrease then
-          begin
-            sender.Canvas.Line(t,checkbox.Top+2,t-3,checkbox.Top+5);
-            sender.Canvas.Line(t,checkbox.Top+2,t+3,checkbox.Top+5);
-          end
-          else
-          begin
-            sender.Canvas.Line(t,checkbox.Bottom-2,t-3,checkbox.Bottom-5);
-            sender.Canvas.Line(t,checkbox.Bottom-2,t+3,checkbox.Bottom-5);
-          end;
+          Sender.Canvas.Line(cx-HalfIcon,cy,cx+HalfIcon+1,cy);
+          Sender.Canvas.Line(cx,cy-HalfIcon,cx,cy+HalfIcon+1);
+          Sender.Canvas.Line(cx-HalfIcon+1,cy-HalfIcon+1,cx+HalfIcon,cy+HalfIcon);
+          Sender.Canvas.Line(cx-HalfIcon+1,cy+HalfIcon-1,cx+HalfIcon,cy-HalfIcon);
+        end;
+      end;
+      if memrec.Active and not memrec.IsGroupHeader and (memrec.VarType<>vtAutoAssembler) and
+         (memrec.allowIncrease or memrec.allowDecrease) then
+      begin
+        t:=checkbox.Right+5;
+        Sender.Canvas.Pen.Color:=IconColor;
+        Sender.Canvas.Line(t,checkbox.Top+2,t,checkbox.Bottom-1);
+        if memrec.allowIncrease then
+        begin
+          Sender.Canvas.Line(t,checkbox.Top+2,t-3,checkbox.Top+5);
+          Sender.Canvas.Line(t,checkbox.Top+2,t+3,checkbox.Top+5);
+        end
+        else
+        begin
+          Sender.Canvas.Line(t,checkbox.Bottom-2,t-3,checkbox.Bottom-5);
+          Sender.Canvas.Line(t,checkbox.Bottom-2,t+3,checkbox.Bottom-5);
         end;
       end;
       sender.Canvas.Pen.Color:=oldpencolor;
@@ -2387,7 +2406,9 @@ begin
 
         if not memrec.isGroupHeader then
         begin
-          //type
+          // Type and value use the same semantic color as the viewer.
+          if ShouldAppsUseDarkMode then
+            Sender.Canvas.Font.Color:=EZReadableTypeColor(EZKindForType(memrec.VarType),ColorToRGB(RowColor));
           case memrec.vartype of
             vtCustom: sender.Canvas.TextRect(rect(header.Sections[3].left, textrect.Top, header.Sections[3].right, textrect.bottom),header.sections[3].left, linetop, memrec.CustomTypeName);
             vtString:
@@ -2664,6 +2685,7 @@ begin
     FTypeChecks[I]:=TCheckBox.Create(Self);
     FTypeChecks[I].Parent:=FTypePanel;
     FTypeChecks[I].Caption:=TypeNames[I];
+    if ShouldAppsUseDarkMode then FTypeChecks[I].Font.Color:=EZReadableTypeColor(EZFilterKind(I),EZBackground);
     FTypeChecks[I].AutoSize:=True;
     FTypeChecks[I].Checked:=True;
     FTypeChecks[I].Hint:='Show saved records of this type; freeze state is unchanged';
@@ -2692,8 +2714,8 @@ begin
   decreaseArrowColor:=clRed;
   if ShouldAppsUseDarkMode then
   begin
-    SelectedBackgroundColor:=RGBToColor(37,67,91);
-    SelectedSecondaryBackgroundColor:=RGBToColor(41,49,60);
+    SelectedBackgroundColor:=EZTheme.EZSelected;
+    SelectedSecondaryBackgroundColor:=EZTheme.EZHover;
     increaseArrowColor:=RGBToColor(125,211,252);
     decreaseArrowColor:=RGBToColor(125,211,252);
   end;

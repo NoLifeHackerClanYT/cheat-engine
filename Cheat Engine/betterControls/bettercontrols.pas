@@ -14,7 +14,7 @@ uses
   newPageControl, newtabcontrol, newStatusBar,
   newCheckListBox, newCheckGroup, newColorBox, newDirectoryEdit, NewHintwindow,
   newToggleBox, {$ifndef bc_skipvirtualstringtree}newvirtualstringtree,{$endif}
-  Graphics, Themes, UxTheme, bettercontrolColorSet;
+  Graphics, Themes, UxTheme, bettercontrolColorSet, EZTheme, EZUIBridge, EZRender;
 {$else}
 uses {macport,} graphics,math, bettercontrolColorSet;
 {$endif}
@@ -94,6 +94,7 @@ var
 
 
   procedure ApplyModernCorners(Control: TWinControl; Radius: Integer=6);
+  procedure EZPaintRounded(C: TCanvas; const R: TRect; Radius: Integer; Face,Border: TColor);
   procedure registerDarkModeHintHandler;
   procedure registerDarkModeFormAddHandler;
   {$endif}
@@ -130,6 +131,16 @@ begin
   Result := RGBToColor(R, G, B);
 end;
 {$ifdef windows}
+var EZSharedRenderer: TEZRenderer;
+procedure EZPaintRounded(C: TCanvas; const R: TRect; Radius: Integer; Face,Border: TColor);
+begin
+  if C=nil then Exit;
+  if (EZSharedRenderer<>nil) and (EZSharedRenderer.DPI<>Screen.PixelsPerInch) then
+    FreeAndNil(EZSharedRenderer);
+  if EZSharedRenderer=nil then EZSharedRenderer:=EZCreateRenderer(Screen.PixelsPerInch,True);
+  EZSharedRenderer.Rounded(C,R,Radius,Face,Border);
+end;
+
 procedure ApplyModernCorners(Control: TWinControl; Radius: Integer);
 var R, OldR: HRGN; W, H, D: Integer; Bounds: TRect;
 begin
@@ -352,17 +363,17 @@ initialization
 
         if ShouldAppsUseDarkMode() then
         begin
-          ColorSet.FontColor:=RGBToColor(232,236,242);
-          ColorSet.TextBackground:=RGBToColor(23,25,29);
-          ColorSet.EditBackground:=RGBToColor(33,36,42);
-          ColorSet.InactiveFontColor:=RGBToColor(145,151,162);
-          ColorSet.ButtonFaceColorDefault:=RGBToColor(42,46,54);
-          ColorSet.ButtonFaceColorHover:=RGBToColor(55,61,72);
-          ColorSet.ButtonFaceColorDown:=RGBToColor(35,51,65);
-          ColorSet.ButtonFaceColorDisabled:=RGBToColor(30,33,39);
-          ColorSet.ButtonBorderColor:=RGBToColor(65,71,82);
-          ColorSet.ButtonBorderColorHover:=RGBToColor(105,200,232);
-          ColorSet.ButtonInactiveBorderColor:=RGBToColor(45,50,59);
+          ColorSet.FontColor:=EZText;
+          ColorSet.TextBackground:=EZBackground;
+          ColorSet.EditBackground:=EZPanel;
+          ColorSet.InactiveFontColor:=EZDisabled;
+          ColorSet.ButtonFaceColorDefault:=EZAltRow;
+          ColorSet.ButtonFaceColorHover:=EZHover;
+          ColorSet.ButtonFaceColorDown:=EZTheme.EZSelected;
+          ColorSet.ButtonFaceColorDisabled:=EZPanel;
+          ColorSet.ButtonBorderColor:=EZBorder;
+          ColorSet.ButtonBorderColorHover:=EZAccent;
+          ColorSet.ButtonInactiveBorderColor:=EZBorder;
           ColorSet.CheckboxFillColor:=RGBToColor(225,232,240);
           ColorSet.InactiveCheckboxFillColor:=RGBToColor(120,126,137);
           clWindowtext:=ColorSet.FontColor;
@@ -370,7 +381,7 @@ initialization
           clBtnText:=ColorSet.FontColor;
           clBtnBorder:=ColorSet.ButtonBorderColor;
           clWindow:=ColorSet.TextBackground;
-          clHighlight:=RGBToColor(37,67,91);
+          clHighlight:=EZTheme.EZSelected;
           ColorSet.CheckboxCheckMarkColor:=InvertColor(ColorSet.CheckboxFillColor);
           ColorSet.InactiveCheckboxCheckMarkColor:=InvertColor(ColorSet.CheckboxCheckMarkColor);
 
@@ -384,6 +395,10 @@ initialization
   except
 
   end;
+  {$endif}
+finalization
+  {$ifdef windows}
+  FreeAndNil(EZSharedRenderer);
   {$endif}
 end.
 

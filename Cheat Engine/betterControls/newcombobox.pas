@@ -17,6 +17,11 @@ type
     procedure CreateBrush; override;
     procedure Resize; override;
     procedure ChildHandlesCreated; override;
+    procedure WMPaint(var Msg: TLMPaint); message LM_PAINT;
+    procedure PaintWindow(DC: HDC); override;
+    procedure MouseEnter; override;
+    procedure MouseLeave; override;
+    function UseEZPaint: Boolean;
 
   public
   end;
@@ -29,7 +34,7 @@ function ComboboxListSubClass(wnd:HWND; msg:UINT; _wparam:WPARAM; _lparam:LPARAM
 
 implementation
 
-uses Menus, Win32WSMenus, betterControls;
+uses Menus, Win32WSMenus, betterControls, Forms, Math, EZTheme;
 
 
 function ComboboxListSubClass(wnd:HWND; msg:UINT; _wparam:WPARAM; _lparam:LPARAM):LRESULT; stdcall;
@@ -41,6 +46,52 @@ begin
   end;
 
   result:=CallWindowProc(WNDPROC(OriginalComboboxListHandler), wnd, msg, _wparam, _lparam);
+end;
+
+function TNewComboBox.UseEZPaint: Boolean;
+begin
+  Result:=ShouldAppsUseDarkMode and (Style=csDropDownList);
+end;
+
+procedure TNewComboBox.MouseEnter;
+begin inherited MouseEnter; if UseEZPaint then Invalidate; end;
+procedure TNewComboBox.MouseLeave;
+begin inherited MouseLeave; if UseEZPaint then Invalidate; end;
+
+procedure TNewComboBox.WMPaint(var Msg: TLMPaint);
+var OldCustom: Boolean;
+begin
+  if not UseEZPaint then begin inherited WMPaint(Msg); Exit; end;
+  if not HandleAllocated or (csDestroying in ComponentState) then Exit;
+  OldCustom:=csCustomPaint in ControlState;
+  Include(FControlState,csCustomPaint);
+  try inherited WMPaint(Msg);
+  finally if not OldCustom then Exclude(FControlState,csCustomPaint); end;
+end;
+
+procedure TNewComboBox.PaintWindow(DC: HDC);
+var C: TCanvas; R: TRect; TS: TTextStyle; Ink,Edge: TColor; X,Y,Pad: Integer;
+begin
+  if not UseEZPaint then begin inherited PaintWindow(DC); Exit; end;
+  if (DC=0) or (ClientWidth<8) or (ClientHeight<8) then Exit;
+  C:=TCanvas.Create;
+  try
+    C.Handle:=DC;
+    C.Brush.Style:=bsSolid; C.Brush.Color:=GetRGBColorResolvingParent;
+    C.FillRect(ClientRect);
+    Edge:=ColorSet.ButtonBorderColor; Ink:=ColorSet.FontColor;
+    if not Enabled then Ink:=ColorSet.InactiveFontColor
+    else if Focused or MouseInClient then Edge:=ColorSet.ButtonBorderColorHover;
+    EZPaintRounded(C,ClientRect,5,ColorSet.EditBackground,Edge);
+    Pad:=EZScale(8,Screen.PixelsPerInch);
+    X:=ClientWidth-Pad-4; Y:=ClientHeight div 2;
+    C.Pen.Color:=Ink; C.Pen.Width:=1;
+    C.Line(X-4,Y-2,X,Y+2); C.Line(X,Y+2,X+4,Y-2);
+    C.Font.Assign(Font); C.Font.Color:=Ink;
+    TS:=C.TextStyle; TS.Layout:=tlCenter; TS.Clipping:=True; TS.Opaque:=False;
+    C.Brush.Style:=bsClear; R:=Rect(Pad,1,ClientWidth-2*Pad-8,ClientHeight-1);
+    if R.Right>R.Left then C.TextRect(R,R.Left,R.Top,Text,TS);
+  finally C.Handle:=0; C.Free; end;
 end;
 
 procedure TNewComboBox.Resize;
@@ -63,7 +114,7 @@ begin
 
   if ShouldAppsUseDarkMode then
   begin
-    if BrushCreated then
+    if BrushCreated and HandleAllocated then
     begin
       cbi.cbSize:=sizeof(cbi);
       if GetComboBoxInfo(handle, @cbi) then
