@@ -56,8 +56,6 @@ type
 
     fCheckboxSelectedColor: TColor;
     fCheckboxColor: TColor;
-    FHoverNode: TTreeNode;
-    FHoverPoint: TPoint;
     FTypePanel: TPanel;
     FTypeChecks: array[0..10] of TCheckBox;
     FLayoutFilter, FFilterReady, FUpdatingRows: Boolean;
@@ -81,7 +79,6 @@ type
 
     procedure TypeFilterChanged(Sender: TObject);
     procedure LayoutTypeFilter(Sender: TObject);
-    procedure FilterNodeDeleted(Sender: TObject; Node: TTreeNode);
     procedure UpdatePreviewLayout;
     function BaseRowHeight: Integer;
     function PreviewSlotWidth(Index: Integer): Integer;
@@ -107,8 +104,6 @@ type
     procedure TreeviewOnExpand(Sender: TObject; Node: TTreeNode; var AllowExpansion: Boolean);
     procedure TreeviewDblClick(Sender: TObject);
     procedure TreeviewMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
-    procedure TreeviewMouseMove(Sender: TObject; Shift: TShiftState; X,Y: Integer);
-    procedure TreeviewMouseLeave(Sender: TObject);
 
    // procedure TreeviewKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
 
@@ -1929,11 +1924,6 @@ begin
   else Result:=EZScale(Widths[Index],Screen.PixelsPerInch);
 end;
 
-procedure TAddresslist.FilterNodeDeleted(Sender: TObject; Node: TTreeNode);
-begin
-  if FHoverNode=Node then FHoverNode:=nil;
-end;
-
 procedure TAddresslist.LayoutTypeFilter(Sender: TObject);
 var I,X,Y,H: Integer;
 begin
@@ -2185,25 +2175,6 @@ begin
     animationtimer.enabled:=false;
 end;
 
-procedure TAddresslist.TreeviewMouseMove(Sender: TObject; Shift: TShiftState; X,Y: Integer);
-var N: TTreeNode;
-begin
-  N:=Treeview.GetNodeAt(X,Y);
-  if (N<>FHoverNode) or (FHoverPoint.X<>X) then
-  begin
-    FHoverNode:=N;
-    FHoverPoint:=Point(X,Y);
-    Treeview.Invalidate;
-  end;
-end;
-
-procedure TAddresslist.TreeviewMouseLeave(Sender: TObject);
-begin
-  FHoverNode:=nil;
-  FHoverPoint:=Point(-1,-1);
-  Treeview.Invalidate;
-end;
-
 procedure TAddresslist.AdvancedCustomDrawItem(Sender: TCustomTreeView; Node: TTreeNode; State: TCustomDrawState; Stage: TCustomDrawStage; var PaintImages, DefaultDraw: Boolean);
 var
   textrect: trect;
@@ -2239,7 +2210,7 @@ var
   IconRect, GlyphRect: TRect;
   IconColor, IconBackground, RowColor: TColor;
   HalfIcon: Integer;
-  Hot, GlyphDrawn: Boolean;
+  GlyphDrawn: Boolean;
   {$ifdef windows} GlyphID: TEZIconID; {$endif}
 begin
   //multiselect implementation
@@ -2381,8 +2352,6 @@ begin
       cx:=(IconRect.Left+IconRect.Right) div 2;
       cy:=(IconRect.Top+IconRect.Bottom) div 2;
       HalfIcon:=Max(2,Min(IconRect.Right-IconRect.Left,IconRect.Bottom-IconRect.Top) div 3);
-      Hot:=(FHoverNode=Node) and (FHoverPoint.X>=checkbox.Left) and
-        (FHoverPoint.X<=checkbox.Right);
       if memrec.Active then
       begin
         IconColor:=EZFreeze;
@@ -2393,7 +2362,6 @@ begin
         IconColor:=EZPlay;
         IconBackground:=RGBToColor(38,59,48);
       end;
-      if Hot then IconBackground:=incColor(IconBackground,18);
       sender.Canvas.Brush.Color:=IconBackground;
       sender.Canvas.Pen.Color:=IconBackground;
       {$ifdef windows}
@@ -2701,9 +2669,6 @@ begin
   treeview.OnExpanding:=TreeviewOnExpand;
 
   treeview.OnMouseDown:=TreeviewMouseDown;
-  treeview.OnMouseMove:=TreeviewMouseMove;
-  treeview.OnMouseLeave:=TreeviewMouseLeave;
-  treeview.OnDeletion:=FilterNodeDeleted;
   treeview.OnDblClick:=TreeviewDblClick;
 
   //treeview.Options:=treeview.Options+[tvoAllowMultiselect];    Horribly broken
@@ -2711,7 +2676,7 @@ begin
   treeview.parent:=self;
   treeview.DoubleBuffered:=True;
 
-  treeview.Options:=treeview.options-[tvoAutoItemHeight];
+  treeview.Options:=treeview.options-[tvoAutoItemHeight,tvoHotTrack];
   treeview.Font.Name:='Segoe UI';
   treeview.Font.Size:=10;
   treeview.ParentFont:=False;

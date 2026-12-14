@@ -14,15 +14,7 @@ type
     procedure WndProc(var TheMessage: TLMessage); override;
   end;
 implementation
-uses betterControls, Math, EZTheme;
-type
-  TEZScrollBarInfo=record
-    cbSize: DWORD;
-    rcScrollBar: TRect;
-    dxyLineButton,xyThumbTop,xyThumbBottom,reserved: LongInt;
-    rgstate: array[0..5] of DWORD;
-  end;
-function EZGetScrollBarInfo(Wnd: HWND; ObjectID: LongInt; var Info: TEZScrollBarInfo): BOOL; stdcall; external 'user32.dll' name 'GetScrollBarInfo';
+uses betterControls, Math, EZTheme, EZScrollSkin;
 procedure TNewScrollBar.Resize;
 begin inherited Resize; ApplyModernCorners(Self,4); end;
 procedure TNewScrollBar.ChildHandlesCreated;

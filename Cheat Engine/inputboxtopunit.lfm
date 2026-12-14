@@ -19,8 +19,10 @@ object InputboxTop: TInputboxTop
     Width = 277
     Align = alTop
     Alignment = taCenter
-    BorderSpacing.Left = 3
-    BorderSpacing.Right = 3
+    BorderSpacing.Left = 14
+    BorderSpacing.Right = 14
+    BorderSpacing.Top = 12
+    BorderSpacing.Bottom = 6
     Caption = 'Label1'
     ParentColor = False
     OnClick = Label1Click
@@ -36,8 +38,9 @@ object InputboxTop: TInputboxTop
     Top = 15
     Width = 275
     Anchors = [akTop, akLeft, akRight]
-    BorderSpacing.Left = 4
-    BorderSpacing.Right = 4
+    BorderSpacing.Left = 14
+    BorderSpacing.Right = 14
+    BorderSpacing.Top = 4
     Constraints.MinWidth = 275
     TabOrder = 0
     Text = 'edit1'
@@ -52,8 +55,8 @@ object InputboxTop: TInputboxTop
     Top = 41
     Width = 157
     AutoSize = True
-    BorderSpacing.Top = 3
-    BorderSpacing.Bottom = 3
+    BorderSpacing.Top = 12
+    BorderSpacing.Bottom = 12
     BevelOuter = bvNone
     ClientHeight = 25
     ClientWidth = 157
@@ -67,7 +70,8 @@ object InputboxTop: TInputboxTop
       Width = 75
       AutoSize = True
       Caption = 'OK'
-      Constraints.MinWidth = 75
+      Constraints.MinWidth = 92
+      Constraints.MinHeight = 30
       Default = True
       ModalResult = 1
       TabOrder = 0
@@ -84,7 +88,8 @@ object InputboxTop: TInputboxTop
       BorderSpacing.Left = 7
       Cancel = True
       Caption = 'Cancel'
-      Constraints.MinWidth = 75
+      Constraints.MinWidth = 92
+      Constraints.MinHeight = 30
       ModalResult = 2
       TabOrder = 1
     end

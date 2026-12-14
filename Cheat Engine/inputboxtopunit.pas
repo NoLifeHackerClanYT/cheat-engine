@@ -39,7 +39,7 @@ implementation
 
 
 {$ifndef tester}
-uses MemoryBrowserFormUnit;
+uses MemoryBrowserFormUnit{$ifdef windows}, EZDialogSkin, EZTheme{$endif};
 {$else}
 uses unit1;
 {$endif}
@@ -106,8 +106,9 @@ begin
         edit1.Visible:=false;
 
         panel1.AnchorSideTop.Control:=combobox;
-        combobox.BorderSpacing.Left:=4;
-        combobox.BorderSpacing.Right:=4;
+        combobox.BorderSpacing.Left:=edit1.BorderSpacing.Left;
+        combobox.BorderSpacing.Right:=edit1.BorderSpacing.Right;
+        combobox.BorderSpacing.Top:=edit1.BorderSpacing.Top;
       end;
 
       if showmodal=mrok then
@@ -149,6 +150,14 @@ procedure TInputboxTop.FormShow(Sender: TObject);
 var t: string;
     i: integer;
 begin
+  {$ifdef windows}
+  if ShouldAppsUseDarkMode then
+  begin
+    EZStyleDialog(Self);
+    Label1.Font.Color:=EZText;
+    Label1.Color:=EZBackground;
+  end;
+  {$endif}
   if combobox<>nil then
     combobox.SetFocus
   else

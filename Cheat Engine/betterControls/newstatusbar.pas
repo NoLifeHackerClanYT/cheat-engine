@@ -28,7 +28,7 @@ type
 
 implementation
 
-uses betterControls, Graphics;
+uses betterControls, Graphics, Forms, EZTheme, EZLayout;
 
 constructor TNewStatusPanel.Create(ACollection: TCollection);
 begin
@@ -46,7 +46,7 @@ begin
 end;
 
 procedure TNewStatusBar.DrawPanel(Panel: TStatusPanel; const Rect: TRect);
-var ts: TTextStyle;
+var ts: TTextStyle; R: TRect;
 begin
   if ShouldAppsUseDarkMode then
   begin
@@ -63,7 +63,11 @@ begin
 
       canvas.fillrect(rect);
 
-      canvas.TextRect(rect,rect.left,0,panel.Text,ts);
+      ts.Clipping:=True; ts.Opaque:=False;
+      canvas.Brush.Style:=bsClear;
+      R:=EZInset(Rect,EZScale(8,Screen.PixelsPerInch),0);
+      canvas.TextRect(R,R.Left,R.Top,panel.Text,ts);
+      canvas.Brush.Style:=bsSolid;
     end;
 
   end

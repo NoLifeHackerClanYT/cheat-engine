@@ -22,7 +22,7 @@ type
 
 implementation
 
-uses betterControls, Graphics;
+uses betterControls, Graphics, Forms, EZTheme, EZLayout;
 
 procedure TNewHeaderControl.Paint;
 var r: trect;
@@ -42,7 +42,7 @@ begin
     canvas.brush.color:=colorset.EditBackground;
     canvas.pen.color:=colorset.ButtonBorderColor;
     canvas.FillRect(r);
-    canvas.Line(r.Left,r.Bottom-1,r.Right,r.Bottom-1);
+    // Keep a flat header surface, without a second bottom border.
   end;
 
 end;
@@ -75,14 +75,16 @@ begin
 
     canvas.pen.color:=colorset.ButtonBorderColor;
     canvas.FillRect(arect);
-    canvas.Line(arect.Left,arect.Bottom-1,arect.Right,arect.Bottom-1);
-    canvas.Line(arect.Right-1,arect.Top+3,arect.Right-1,arect.Bottom-3);
+    // Spacing separates header labels; resize hit zones remain native.
     canvas.Font.Color:=ColorSet.FontColor;
     ts:=canvas.TextStyle;
     ts.Alignment:=section.Alignment;
     ts.Layout:=tlCenter;
-    Inc(arect.Left,5);
-    canvas.TextRect(arect,arect.left,0,section.Text,ts);
+    ts.Clipping:=True; ts.Opaque:=False;
+    canvas.Brush.Style:=bsClear;
+    arect:=EZInset(arect,EZScale(7,Screen.PixelsPerInch),0);
+    canvas.TextRect(arect,arect.left,arect.top,section.Text,ts);
+    canvas.Brush.Style:=bsSolid;
 
 
 

@@ -19,7 +19,7 @@ type
 
 implementation
 
-uses betterControls, Graphics;
+uses betterControls, Graphics, EZScrollSkin;
 
 
 procedure TNewScrollBox.WndProc(var TheMessage: TLMessage);
@@ -27,6 +27,11 @@ begin
   inherited WndProc(TheMessage);
   if TheMessage.Msg=WM_NCPAINT then
     EZPaintNativeFrame(Self,Focused);
+  if HandleAllocated and not (csDestroying in ComponentState) and ShouldAppsUseDarkMode then
+    case TheMessage.Msg of
+      WM_NCPAINT,WM_VSCROLL,WM_HSCROLL,WM_MOUSEWHEEL:
+        EZPaintWindowScrollbars(Handle);
+    end;
 end;
 
 procedure TNewScrollBox.ChildHandlesCreated;

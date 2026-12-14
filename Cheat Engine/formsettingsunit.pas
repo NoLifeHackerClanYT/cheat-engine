@@ -15,7 +15,7 @@ uses
   Buttons, LResources, frameHotkeyConfigUnit, math,
 
   KernelDebugger,plugin,NewKernelHandler,CEDebugger,hotkeyhandler, debugHelper,
-  formhotkeyunit, debuggertypedefinitions, FileUtil, IniFiles, betterControls;
+  formhotkeyunit, debuggertypedefinitions, FileUtil, IniFiles, betterControls{$ifdef windows}, EZTheme, EZLayout{$endif};
 
 
 type Tpathspecifier=class(TObject)
@@ -1885,6 +1885,23 @@ var i: integer;
   KVAShadowInfo: dword;
   rl: DWORD;
 begin
+  {$ifdef windows}
+  if ShouldAppsUseDarkMode then
+  begin
+    pnlConfig.BevelOuter:=bvNone;
+    pnlConfig.Color:=EZBackground;
+    tvMenuSelection.BorderStyle:=bsNone;
+    tvMenuSelection.Color:=EZPanel;
+    tvMenuSelection.Font.Color:=EZText;
+    tvMenuSelection.Options:=tvMenuSelection.Options-[tvoShowLines,tvoHotTrack,tvoAutoItemHeight];
+    tvMenuSelection.DefaultItemHeight:=EZRowMetric(tvMenuSelection.Font.GetTextHeight('Ag'),Screen.PixelsPerInch);
+    tvMenuSelection.Width:=Max(tvMenuSelection.Width,EZScale(190,Screen.PixelsPerInch));
+    Panel6.Color:=EZPanel;
+    AboutLabel.Font.Color:=EZAccent;
+    btnOK.Constraints.MinHeight:=EZScale(32,Screen.PixelsPerInch);
+    btnCancel.Constraints.MinHeight:=EZScale(32,Screen.PixelsPerInch);
+  end;
+  {$endif}
   tvMenuSelection.Items[0].Data:=GeneralSettings;
   tvMenuSelection.Items[1].Data:=tsTools;
   tvMenuSelection.Items[2].Data:=tsSymbols;

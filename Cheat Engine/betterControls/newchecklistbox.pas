@@ -22,7 +22,7 @@ type
 
 implementation
 
-uses graphics, Menus, Win32WSMenus, betterControls;
+uses graphics, Menus, Win32WSMenus, betterControls, EZScrollSkin;
 
 procedure TNewCheckListBox.Resize;
 begin
@@ -35,6 +35,11 @@ begin
   inherited WndProc(TheMessage);
   if TheMessage.Msg=WM_NCPAINT then
     EZPaintNativeFrame(Self,Focused);
+  if HandleAllocated and not (csDestroying in ComponentState) and ShouldAppsUseDarkMode then
+    case TheMessage.Msg of
+      WM_NCPAINT,WM_VSCROLL,WM_HSCROLL,WM_MOUSEWHEEL:
+        EZPaintWindowScrollbars(Handle);
+    end;
 end;
 
 procedure TNewCheckListBox.ChildHandlesCreated;
