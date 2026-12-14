@@ -6,13 +6,14 @@ interface
 
 uses
   jwawindows, windows, Classes, SysUtils, ComCtrls, CommCtrl, controls, messages, lmessages,
-  Win32Extra, LCLClasses,LCLProc;
+  Win32Extra, LCLClasses,LCLProc,LCLType;
 
 type
   TNewProgressBar=class(TProgressBar)
   private
   protected
     procedure ChildHandlesCreated; override;
+    procedure CreateParams(var Params: TCreateParams); override;
     procedure Resize; override;
     procedure WMPaint(var Msg: TLMPaint); message LM_PAINT;
     procedure PaintWindow(DC: HDC); override;
@@ -26,6 +27,16 @@ type
 implementation
 
 uses graphics, Menus, Win32WSMenus, betterControls, Math;
+
+procedure TNewProgressBar.CreateParams(var Params: TCreateParams);
+begin
+  inherited CreateParams(Params);
+  if ShouldAppsUseDarkMode then
+  begin
+    Params.Style:=Params.Style and not WS_BORDER;
+    Params.ExStyle:=Params.ExStyle and not (WS_EX_CLIENTEDGE or WS_EX_STATICEDGE or WS_EX_WINDOWEDGE);
+  end;
+end;
 
 function TNewProgressBar.UseEZPaint: Boolean;
 begin
@@ -90,6 +101,9 @@ begin
   begin
     AllowDarkModeForWindow(handle,1);
     SetWindowTheme(Handle,'','');
+    SetWindowLongPtr(Handle,GWL_STYLE,GetWindowLongPtr(Handle,GWL_STYLE) and not WS_BORDER);
+    SetWindowLongPtr(Handle,GWL_EXSTYLE,GetWindowLongPtr(Handle,GWL_EXSTYLE) and not (WS_EX_CLIENTEDGE or WS_EX_STATICEDGE or WS_EX_WINDOWEDGE));
+    SetWindowPos(Handle,0,0,0,0,0,SWP_NOMOVE or SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE or SWP_FRAMECHANGED);
     SendMessage(Handle, PBM_SETBARCOLOR, 0,ColorSet.ButtonBorderColorHover);
     SendMessage(Handle, PBM_SETBKCOLOR, 0,ColorSet.EditBackground);
   end;

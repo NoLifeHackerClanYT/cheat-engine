@@ -12,7 +12,7 @@ uses
   LCLIntf, LCLType, Classes, SysUtils, controls, stdctrls, comctrls, ExtCtrls, graphics, Forms,
   math, MemoryRecordUnit, FPCanvas, CEFuncProc, NewKernelHandler, menus,dom,
   XMLRead,XMLWrite, symbolhandler, AddresslistEditor, inputboxtopunit,
-  frmMemrecComboboxUnit, commonTypeDefs, multilineinputqueryunit, LazUTF8, StringHashList, EZTheme, EZTypeBridge, {$ifdef windows}EZUIBridge, EZIcons,{$endif} betterControls;
+  frmMemrecComboboxUnit, commonTypeDefs, multilineinputqueryunit, LazUTF8, StringHashList, EZTheme, EZTypeBridge, EZValuePreview, {$ifdef windows}EZUIBridge, EZIcons,{$endif} betterControls;
 
 type
   TTreeviewWithScroll=class(TTreeview)
@@ -59,9 +59,8 @@ type
     FHoverNode: TTreeNode;
     FHoverPoint: TPoint;
     FTypePanel: TPanel;
-    FTypeChecks: array[0..8] of TCheckBox;
-    FHiddenByFilter: TFPList;
-    FApplyingFilter, FLayoutFilter, FFilterReady: Boolean;
+    FTypeChecks: array[0..10] of TCheckBox;
+    FLayoutFilter, FFilterReady, FUpdatingRows: Boolean;
     fSelectedBackgroundColor: TColor;
     fSelectedSecondaryBackgroundColor: TColor;
     fExpandSignColor: TColor;
@@ -83,8 +82,11 @@ type
     procedure TypeFilterChanged(Sender: TObject);
     procedure LayoutTypeFilter(Sender: TObject);
     procedure FilterNodeDeleted(Sender: TObject; Node: TTreeNode);
-    procedure ApplyTypeFilter;
-    function FilterIndex(MR: TMemoryRecord): Integer;
+    procedure UpdatePreviewLayout;
+    function BaseRowHeight: Integer;
+    function PreviewSlotWidth(Index: Integer): Integer;
+    function PreviewIndex(MR: TMemoryRecord): Integer;
+    procedure PaintPreview(C: TCanvas; MR: TMemoryRecord; const R: TRect; BG: TColor);
     procedure doAnimation(sender: TObject);
 
     function getTreeNodes: TTreenodes;
@@ -278,8 +280,8 @@ procedure TAddresslist.refresh;
 begin
   if treeview<>nil then
   begin
-    ApplyTypeFilter;
-    treeview.Refresh;
+    UpdatePreviewLayout;
+    treeview.Invalidate;
   end;
 end;
 
@@ -1335,7 +1337,7 @@ begin
 
     // compare x with arrowEnd (arrowEnd = checkboxEnd+9 = ...; see TreeviewMouseDown)
     // prevents double click
-    if p.x<=textrect.left+(linerect.bottom-linerect.top)+8 then exit;
+    if p.x<=textrect.left+BaseRowHeight+8 then exit;
 
     for i:=0 to header.Sections.count-1 do
       if inrange(p.x,header.Sections[i].Left,header.Sections[i].right) then
@@ -1443,7 +1445,7 @@ begin
 
     checkboxstart:=textrect.left+1;
 
-    checkboxend:=checkboxstart+(linerect.bottom-linerect.top)-2;
+    checkboxend:=checkboxstart+BaseRowHeight-2;
     if inrange(x, checkboxstart, checkboxend ) then
     begin
       //checkbox click
@@ -1748,7 +1750,8 @@ end;
 
 procedure TAddresslist.sectiontrack(HeaderControl: TCustomHeaderControl; Section: THeaderSection; Width: Integer; State: TSectionTrackState);
 begin
-  treeview.Refresh;
+  UpdatePreviewLayout;
+  treeview.Invalidate;
 end;
 
 procedure TAddresslist.FocusChange(sender: TObject);
@@ -1889,24 +1892,45 @@ begin
   end;
 end;
 
-function TAddresslist.FilterIndex(MR: TMemoryRecord): Integer;
+const
+  EZAddressPreviewNames: array[0..10] of string =
+    ('Hex','Byte','Word','DWORD','QWORD','Float','Double','ASCII','UTF-8','UTF-16 LE','UTF-16 BE');
+  EZAddressPreviewSuffix: array[0..10] of string = ('h','B','W','D','Q','F','E','','','','');
+  EZAddressPreviewKinds: array[0..10] of TEZValueKind =
+    (ezvkHex,ezvkByte,ezvkWord,ezvkDword,ezvkQword,ezvkFloat,ezvkDouble,
+     ezvkText,ezvkText,ezvkText,ezvkText);
+
+function TAddresslist.PreviewIndex(MR: TMemoryRecord): Integer;
 begin
   case MR.VarType of
-    vtByte: Result:=0;
-    vtWord: Result:=1;
-    vtDword: Result:=2;
-    vtQword: Result:=3;
-    vtSingle: Result:=4;
-    vtDouble: Result:=5;
-    vtString,vtUnicodeString,vtCodePageString: Result:=6;
-    vtByteArray,vtBinary: Result:=7;
-    else Result:=8;
+    vtByte: Result:=1;
+    vtWord: Result:=2;
+    vtDword: Result:=3;
+    vtQword: Result:=4;
+    vtSingle: Result:=5;
+    vtDouble: Result:=6;
+    vtString:
+      if MR.Extra.stringData.unicode then Result:=9
+      else if not MR.Extra.stringData.codepage then Result:=8 else Result:=-1;
+    vtUnicodeString: Result:=9;
+    else Result:=-1;
   end;
+end;
+
+function TAddresslist.BaseRowHeight: Integer;
+begin
+  Result:=Max(EZScale(32,Screen.PixelsPerInch),Treeview.Font.GetTextHeight('Ag')+14);
+end;
+
+function TAddresslist.PreviewSlotWidth(Index: Integer): Integer;
+const Widths: array[0..10] of Integer=(115,62,80,150,240,200,260,260,260,260,260);
+begin
+  if Index<0 then Result:=EZScale(280,Screen.PixelsPerInch)
+  else Result:=EZScale(Widths[Index],Screen.PixelsPerInch);
 end;
 
 procedure TAddresslist.FilterNodeDeleted(Sender: TObject; Node: TTreeNode);
 begin
-  if FHiddenByFilter<>nil then FHiddenByFilter.Remove(Node);
   if FHoverNode=Node then FHoverNode:=nil;
 end;
 
@@ -1933,50 +1957,123 @@ begin
   end;
 end;
 
-procedure TAddresslist.ApplyTypeFilter;
-var I,J: Integer; N: TTreeNode; MR: TMemoryRecord; Hide,AllTypes: Boolean;
+procedure TAddresslist.UpdatePreviewLayout;
+var I, Width, X, W, Lines, LineHeight, NewHeight: Integer;
+    F: TFont;
 begin
-  if not FFilterReady or FApplyingFilter or (FHiddenByFilter=nil) then Exit;
-  AllTypes:=True;
-  for I:=Low(FTypeChecks) to High(FTypeChecks) do
-    if not FTypeChecks[I].Checked then AllTypes:=False;
-  if AllTypes and (FHiddenByFilter.Count=0) then Exit;
-  FApplyingFilter:=True;
-  Treeview.Items.BeginUpdate;
+  if not FFilterReady or FUpdatingRows or (Treeview=nil) or (Header=nil) then Exit;
+  if Header.Sections.Count<5 then Exit;
+  FUpdatingRows:=True;
   try
-    for I:=0 to Treeview.Items.Count-1 do
+    Width:=Max(1,Treeview.ClientWidth-Header.Sections[4].Left-8);
+    F:=TFont.Create;
+    try
+      F.Assign(Treeview.Font);
+      F.Size:=Max(EZValueFontSize,F.Size+2);
+      F.Style:=F.Style-[fsBold];
+      LineHeight:=Max(EZScale(22,Screen.PixelsPerInch),F.GetTextHeight('Ag')+3);
+    finally F.Free; end;
+    X:=Min(Width,PreviewSlotWidth(-1));
+    Lines:=1;
+    for I:=Low(FTypeChecks) to High(FTypeChecks) do
+      if FTypeChecks[I].Checked then
+      begin
+        W:=Min(Width,PreviewSlotWidth(I));
+        if X+W>Width then begin Inc(Lines); X:=0; end;
+        Inc(X,W);
+      end;
+    NewHeight:=Max(BaseRowHeight,Lines*LineHeight+8);
+    if Treeview.DefaultItemHeight<>NewHeight then Treeview.DefaultItemHeight:=NewHeight;
+  finally FUpdatingRows:=False; end;
+end;
+
+procedure TAddresslist.PaintPreview(C: TCanvas; MR: TMemoryRecord; const R: TRect; BG: TColor);
+var B: TEZMemoryBytes; Valid: TEZValidBytes;
+    I,Primary,ReadCount,X,Y,W,LineHeight,RightEdge,Chars: Integer;
+    A,BytesRead: PtrUInt;
+    S,PrimaryText: string; OldFontSize: Integer; OldStyle: TFontStyles;
+    OldColor: TColor; OldBrush: TBrushStyle; TS: TTextStyle;
+  procedure Token(const Value: string; Kind: TEZValueKind; Slot: Integer; Main: Boolean);
+  var T: string; TR: TRect; N,Pad: Integer;
+  begin
+    W:=Min(RightEdge-R.Left,Min(PreviewSlotWidth(Slot),C.TextWidth(Value)+16));
+    if W<=0 then Exit;
+    if (X>R.Left) and (X+W>RightEdge) then begin X:=R.Left; Inc(Y,LineHeight); end;
+    if Y+LineHeight>R.Bottom then Exit;
+    Pad:=4;
+    T:=Value;
+    N:=UTF8Length(T);
+    if C.TextWidth(T)>W-2*Pad then
     begin
-      N:=Treeview.Items[I];
-      MR:=TMemoryRecord(N.Data);
-      if MR=nil then Continue;
-      // Preserve group hierarchy and script controls; filter only leaf values.
-      Hide:=not MR.IsGroupHeader and (N.Count=0) and
-        (MR.VarType<>vtAutoAssembler) and not FTypeChecks[FilterIndex(MR)].Checked;
-      J:=FHiddenByFilter.IndexOf(N);
-      if Hide then
+      while (N>0) and (C.TextWidth(UTF8Copy(T,1,N)+'...')>W-2*Pad) do Dec(N);
+      T:=UTF8Copy(T,1,N)+'...';
+    end;
+    TR:=Rect(X,Y,X+W,Y+LineHeight);
+    C.Brush.Style:=bsClear;
+    C.Font.Color:=EZReadableTypeColor(Kind,ColorToRGB(BG));
+
+    C.TextRect(TR,X+Pad,Y+1,T,TS);
+    if Main then
+    begin
+      C.Pen.Color:=C.Font.Color;
+      C.Pen.Width:=1;
+      C.Line(X+Pad,Y+LineHeight-2,Min(X+W-Pad,X+Pad+C.TextWidth(T)),Y+LineHeight-2);
+    end;
+    Inc(X,W);
+  end;
+begin
+  if (R.Right<=R.Left+8) or (R.Bottom<=R.Top) then Exit;
+  OldFontSize:=C.Font.Size; OldStyle:=C.Font.Style; OldColor:=C.Font.Color;
+  OldBrush:=C.Brush.Style;
+  try
+    C.Font.Size:=Max(EZValueFontSize,OldFontSize+2);
+    C.Font.Style:=OldStyle-[fsBold];
+    TS:=C.TextStyle; TS.Clipping:=True; TS.Opaque:=False;
+    TS.Layout:=tlTop; TS.Alignment:=taLeftJustify; TS.Wordbreak:=False;
+    LineHeight:=Max(EZScale(22,Screen.PixelsPerInch),C.TextHeight('Ag')+3);
+    X:=R.Left; Y:=R.Top+4; RightEdge:=R.Right;
+    Primary:=PreviewIndex(MR);
+    PrimaryText:=MR.DisplayValue;
+    if Primary>=0 then
+    begin
+      if Primary<=6 then PrimaryText:=PrimaryText+EZAddressPreviewSuffix[Primary]
+      else PrimaryText:=EZAddressPreviewNames[Primary]+': '+PrimaryText;
+    end;
+    Token(PrimaryText,EZKindForType(MR.VarType),-1,True);
+    if not FFilterReady then Exit;
+    ReadCount:=8;
+    for I:=7 to High(FTypeChecks) do
+      if FTypeChecks[I].Checked then ReadCount:=EZTextPreviewBytes;
+    FillChar(B,SizeOf(B),0);
+    FillChar(Valid,SizeOf(Valid),0);
+    if (processhandle<>0) and MR.IsReadableAddress then
+    begin
+      A:=MR.CachedAddress;
+      BytesRead:=0;
+      if PtrUInt(ReadCount-1)<=High(PtrUInt)-A then
       begin
-        if N.Visible then
-        begin
-          MR.isSelected:=False;
-          if J<0 then FHiddenByFilter.Add(N);
-          N.Visible:=False;
-        end;
-      end
-      else if J>=0 then
-      begin
-        N.Visible:=True;
-        FHiddenByFilter.Delete(J);
+        ReadProcessMemory(processhandle,Pointer(A),@B[0],ReadCount,BytesRead);
+        for I:=0 to Min(ReadCount,Integer(BytesRead))-1 do Valid[I]:=True;
       end;
     end;
+    for I:=Low(FTypeChecks) to High(FTypeChecks) do
+      if FTypeChecks[I].Checked and (I<>Primary) then
+      begin
+        try
+          if I<=6 then S:=EZValueText(I,B,Valid)+EZAddressPreviewSuffix[I]
+          else S:=EZAddressPreviewNames[I]+': '+EZTextValue(I,B,Valid);
+        except S:='??'; end;
+        Token(S,EZAddressPreviewKinds[I],I,False);
+      end;
   finally
-    Treeview.Items.EndUpdate;
-    FApplyingFilter:=False;
+    C.Font.Size:=OldFontSize; C.Font.Style:=OldStyle; C.Font.Color:=OldColor;
+    C.Brush.Style:=OldBrush;
   end;
 end;
 
 procedure TAddresslist.TypeFilterChanged(Sender: TObject);
 begin
-  ApplyTypeFilter;
+  UpdatePreviewLayout;
   Treeview.Invalidate;
 end;
 
@@ -1987,7 +2084,6 @@ var shift:TShiftState;
 begin
   //Because the multiselect of lazarus is horribly broken in the build I use, I've just implemented it myself
 
-  if FApplyingFilter then Exit;
   shift:=GetKeyShiftState;
 
   if (GetKeyState(VK_RBUTTON) and $8000)<>0 then
@@ -2127,8 +2223,7 @@ var
   c: Tcolor;
   IconRect: TRect;
   IconColor, IconBackground, RowColor: TColor;
-  HalfIcon, OldFontSize, ValueTop: Integer;
-  OldFontStyle: TFontStyles;
+  HalfIcon: Integer;
   Hot, GlyphDrawn: Boolean;
   {$ifdef windows} GlyphID: TEZIconID; {$endif}
 begin
@@ -2146,6 +2241,8 @@ begin
     oldbrushcolor:=sender.Canvas.Brush.Color;
     textrect:=node.DisplayRect(true);
     linerect:=node.DisplayRect(false);
+    textrect.Top:=linerect.Top;
+    textrect.Bottom:=linerect.Top+BaseRowHeight;
     fulltextline:=linerect;
     fulltextline.Left:=textrect.Left;
 
@@ -2256,9 +2353,9 @@ begin
     //draw checkbox
     oldpencolor:=sender.canvas.pen.color;
     checkbox.Left:=textrect.left+1; //(header.Sections[0].Width div 2)-((linerect.bottom-linerect.top) div 2)+1;
-    checkbox.Right:=checkbox.left+(linerect.bottom-linerect.top)-2; //(header.Sections[0].Width div 2)+((linerect.bottom-linerect.top) div 2)-1;
+    checkbox.Right:=checkbox.left+BaseRowHeight-2; //(header.Sections[0].Width div 2)+((linerect.bottom-linerect.top) div 2)-1;
     checkbox.Top:=linerect.top+1;
-    checkbox.Bottom:=linerect.bottom-1;
+    checkbox.Bottom:=linerect.top+BaseRowHeight-1;
 
 
 
@@ -2437,17 +2534,9 @@ begin
 
           //value
 
-          OldFontSize:=Sender.Canvas.Font.Size;
-          OldFontStyle:=Sender.Canvas.Font.Style;
-          try
-            Sender.Canvas.Font.Size:=Max(13,OldFontSize+2);
-            Sender.Canvas.Font.Style:=OldFontStyle+[fsBold];
-            ValueTop:=textrect.Top+Max(0,(textrect.Bottom-textrect.Top-Sender.Canvas.TextHeight('Ag')) div 2);
-            sender.Canvas.TextRect(rect(header.Sections[4].left, textrect.top, header.Sections[4].right, textrect.bottom),header.Sections[4].left+4, ValueTop, memrec.DisplayValue);
-          finally
-            Sender.Canvas.Font.Size:=OldFontSize;
-            Sender.Canvas.Font.Style:=OldFontStyle;
-          end;
+          PaintPreview(Sender.Canvas,memrec,
+            Rect(header.Sections[4].Left+4,linerect.Top,
+              Min(header.Sections[4].Right,Sender.ClientWidth-4),linerect.Bottom),RowColor);
         end;
       end;
     end
@@ -2527,9 +2616,9 @@ begin
   DisableAutoSizing;
   if (header=nil) or (treeview=nil) or not FFilterReady then begin EnableAutoSizing; inherited DoAutoSize; Exit; end;
   header.Height:=header.Font.GetTextHeight('D')+10;
-  treeview.DefaultItemHeight:=Max(32,treeview.Font.GetTextHeight('Ag')+14);
+  UpdatePreviewLayout;
   expandsignsize:=0;
-  treeview.Indent:=Treeview.DefaultItemHeight; //checkbox.Bottom-checkbox.Top;
+  treeview.Indent:=BaseRowHeight; //checkbox.Bottom-checkbox.Top;
 
   EnableAutoSizing;
 
@@ -2542,7 +2631,6 @@ begin
 end;
 
 constructor TAddresslist.Create(AOwner: TComponent);
-const TypeNames: array[0..8] of string=('Byte','Word','DWORD','QWORD','Float','Double','Text','Hex/Binary','Other');
 var I: Integer;
 begin
   inherited Create(AOwner);
@@ -2551,7 +2639,6 @@ begin
 
   descriptionhashlist:=TStringHashList.Create(false);
 
-  FHiddenByFilter:=TFPList.Create;
   treeview:=TTreeviewWithScroll.create(self); //TTreeview.create(self);
   treeview.name:='List';
 
@@ -2600,6 +2687,7 @@ begin
   //treeview.Options:=treeview.Options+[tvoAllowMultiselect];    Horribly broken
 
   treeview.parent:=self;
+  treeview.DoubleBuffered:=True;
 
   treeview.Options:=treeview.options-[tvoAutoItemHeight];
   treeview.Font.Name:='Segoe UI';
@@ -2684,11 +2772,11 @@ begin
   begin
     FTypeChecks[I]:=TCheckBox.Create(Self);
     FTypeChecks[I].Parent:=FTypePanel;
-    FTypeChecks[I].Caption:=TypeNames[I];
-    if ShouldAppsUseDarkMode then FTypeChecks[I].Font.Color:=EZReadableTypeColor(EZFilterKind(I),EZBackground);
+    FTypeChecks[I].Caption:=EZAddressPreviewNames[I];
+    if ShouldAppsUseDarkMode then FTypeChecks[I].Font.Color:=EZReadableTypeColor(EZAddressPreviewKinds[I],EZBackground);
     FTypeChecks[I].AutoSize:=True;
-    FTypeChecks[I].Checked:=True;
-    FTypeChecks[I].Hint:='Show saved records of this type; freeze state is unchanged';
+    FTypeChecks[I].Checked:=I<=6;
+    FTypeChecks[I].Hint:='Show interpretation at this address; saved type stays first';
     FTypeChecks[I].ShowHint:=True;
     FTypeChecks[I].OnChange:=TypeFilterChanged;
   end;
@@ -2698,6 +2786,7 @@ begin
   header.Top:=FTypePanel.Height;
   treeview.ScrollBars:=ssVertical;
   treeview.Align:=alClient;
+  UpdatePreviewLayout;
 
   symhandler.AddFinishedLoadingSymbolsNotification(SymbolsLoaded);
 
@@ -2729,7 +2818,6 @@ begin
   if FTypePanel<>nil then FTypePanel.OnResize:=nil;
   clear;
   if treeview<>nil then treeview.OnDeletion:=nil;
-  FreeAndNil(FHiddenByFilter);
 
   symhandler.RemoveFinishedLoadingSymbolsNotification(SymbolsLoaded);
   inherited destroy;
