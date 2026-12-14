@@ -2504,9 +2504,9 @@ end;
 procedure TAddressList.DoAutoSize;
 begin
   DisableAutoSizing;
-  if (header=nil) or (treeview=nil) then begin EnableAutoSizing; inherited DoAutoSize; Exit; end;
-  header.Height:=header.canvas.GetTextHeight('D')+10;
-  treeview.DefaultItemHeight:=Max(32,treeview.Canvas.TextHeight('Ag')+14);
+  if (header=nil) or (treeview=nil) or not FFilterReady then begin EnableAutoSizing; inherited DoAutoSize; Exit; end;
+  header.Height:=header.Font.GetTextHeight('D')+10;
+  treeview.DefaultItemHeight:=Max(32,treeview.Font.GetTextHeight('Ag')+14);
   expandsignsize:=0;
   treeview.Indent:=Treeview.DefaultItemHeight; //checkbox.Bottom-checkbox.Top;
 
@@ -2584,7 +2584,7 @@ begin
   treeview.Font.Name:='Segoe UI';
   treeview.Font.Size:=11;
   treeview.ParentFont:=False;
-  treeview.DefaultItemHeight:=Max(32,treeview.Canvas.TextHeight('Ag')+14);
+  treeview.DefaultItemHeight:=Max(32,treeview.Font.GetTextHeight('Ag')+14);
 
 
 

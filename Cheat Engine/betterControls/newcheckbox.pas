@@ -66,6 +66,8 @@ var r: trect;
   w,h: integer;
 begin
   inherited GetPreferredSize(PreferredWidth, PreferredHeight, Raw, WithThemeSpace);
+  // Sizing can run before the control is attached to a parent window.
+  if not HandleAllocated then Exit;
 
   if ShouldAppsUseDarkMode and (font<>nil) then
   begin
@@ -147,6 +149,11 @@ var
 begin
   if ShouldAppsUseDarkMode then
   begin
+    if FCanvas=nil then
+    begin
+      FCanvas:=TControlCanvas.Create;
+      TControlCanvas(FCanvas).Control:=Self;
+    end;
     DCChanged := (not FCanvas.HandleAllocated) or (FCanvas.Handle <> DC);
 
     if DCChanged then
